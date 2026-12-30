@@ -95,6 +95,23 @@ fun ShortsScreen(active: Boolean) {
         onDispose { player.release() }
     }
 
+    // Isi awal, lalu tambah saat mendekati akhir daftar
+    LaunchedEffect(pager.currentPage, attempt) {
+        if (pager.currentPage >= shortsCache.size - 3) {
+            try {
+                val more = Yt.shorts(Cloud.library["subs"].orEmpty().map { it.url }, Cloud.liked)
+                shortsCache.addAll(more.filter { candidate -> shortsCache.none { Cloud.key(it.url) == Cloud.key(candidate.url) } })
+                if (shortsCache.isEmpty()) error = "Shorts belum ditemukan"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "Gagal memuat: ${e.message}"
+            }
+        }
+    }
+
+    val current = shortsCache.getOrNull(pager.settledPage)?.url
+
     // Snapshot video yang sedang/telah diputar: url, posisi terjauh, durasi, jumlah looping
     var lastPlayed by remember { mutableStateOf(Triple("", 0L, 0L)) }
 
@@ -123,22 +140,6 @@ fun ShortsScreen(active: Boolean) {
         }
     }
 
-    // Isi awal, lalu tambah saat mendekati akhir daftar
-    LaunchedEffect(pager.currentPage, attempt) {
-        if (pager.currentPage >= shortsCache.size - 3) {
-            try {
-                val more = Yt.shorts(Cloud.library["subs"].orEmpty().map { it.url }, Cloud.liked)
-                shortsCache.addAll(more.filter { candidate -> shortsCache.none { Cloud.key(it.url) == Cloud.key(candidate.url) } })
-                if (shortsCache.isEmpty()) error = "Shorts belum ditemukan"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                error = "Gagal memuat: ${e.message}"
-            }
-        }
-    }
-
-    val current = shortsCache.getOrNull(pager.settledPage)?.url
     LaunchedEffect(current, attempt) {
         player.stop()
         player.clearMediaItems()

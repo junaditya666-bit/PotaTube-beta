@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.ConcurrentHashMap
 
@@ -19,10 +20,8 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object Taste {
     private var store: SharedPreferences? = null
-    private val day = 86_400_000L
-
     /** Umur maksimal catatan "sudah pernah tampil/ditonton" = 5 hari. */
-    const val SEEN_TTL_MS = 5 * day
+    const val SEEN_TTL_MS = 5 * 86_400_000L
 
     // ---- Bobot sinyal ----
     /** Ditonton >70% (atau looping Shorts >100%) = poin minat tinggi. */
@@ -73,7 +72,7 @@ object Taste {
     private val channelScore = mutableStateMapOf<String, Int>()
 
     /** Topik dengan skor positif tertinggi, untuk query pencarian. */
-    fun topUserTopics(limit: Int = 6): List<String> = topicScore.filter { it.value > 0 }
+    fun topUserTopics(limit: Int = 6): List<String> = topicScore.entries.filter { it.value > 0 }
         .sortedByDescending { it.value }.take(limit).map { it.key }
 
     /** Kosong = cold start (pengguna baru). */
@@ -151,7 +150,7 @@ object Taste {
         val now = System.currentTimeMillis()
         val alive = seenTimes.filterValues { now - it < SEEN_TTL_MS }.toList()
             .sortedByDescending { it.second }.take(SEEN_MAX)
-        edit { putString("seen", alive.joinToString("\n") { "${it.key}\t${it.value}" }) }
+        edit { putString("seen", alive.joinToString("\n") { "${it.first}\t${it.second}" }) }
     }
 
     /** Buang kandidat yang sudah pernah tampil/ditonton dan duplikat dalam satu list. */
