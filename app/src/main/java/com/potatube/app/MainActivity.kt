@@ -85,7 +85,9 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             PotaTheme {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                // Latar Tampilan (warna bersih / foto / video / efek buram) di belakang isi aplikasi
+                LookBackdrop(Modifier.fillMaxSize())
+                Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
                     var splash by rememberSaveable { mutableStateOf(true) }
                     Root(this@MainActivity)
                     if (splash) Splash { splash = false }

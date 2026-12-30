@@ -18,6 +18,9 @@ android {
         targetSdk = 35
         versionCode = 270
         versionName = "2.7.0.beta"
+        // Kunci Google OAuth tidak pernah masuk repo: dibaca dari gradle.properties / local.properties
+        val googleKey = (project.findProperty("GOOGLE_WEB_CLIENT_ID") as? String).orEmpty()
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleKey\"")
     }
     // Kunci debug tetap, supaya APK baru bisa menimpa yang lama tanpa uninstall
     signingConfigs {
@@ -46,7 +49,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         isCoreLibraryDesugaringEnabled = true
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     packaging {
         resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES", "META-INF/INDEX.LIST", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
@@ -88,4 +94,8 @@ dependencies {
         exclude(group = "com.fasterxml.jackson.core", module = "jackson-databind")
     }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+
+    // Masuk dengan akun Google (Google Sign-In). Versi kompatibel dengan
+    // firebase-bom 35.3.0 dan play-services-cronet 18.1.0 yang sudah dipakai.
+    implementation("com.google.android.gms:play-services-auth:21.6.0")
 }

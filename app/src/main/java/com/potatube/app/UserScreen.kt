@@ -163,6 +163,7 @@ private fun LoginCard() {
         Cloud.accounts.forEach { (slot, user) ->
             Text("Kembali ke @$user", Modifier.clickable { Cloud.switchTo(slot) }.padding(4.dp), color = Color(0xFF1A73E8))
         }
+        if (!reg) GoogleButton(busy, { busy = it }) { toast(ctx, "Berhasil masuk dengan Google") }
         if (busy) Loading()
         else Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
             Glass({ if (reg && pass != pass2) toast(ctx, "Password tidak sama") else submit(reg) }, active = true) {

@@ -239,6 +239,16 @@ fun SettingsCard() {
             Glass({ Cloud.clearHistory(); toast(ctx, "Riwayat dihapus") }) { Text("Hapus riwayat") }
         }
     }
+
+    // Tombol Tampilan & Equalizer di dalam Pengaturan
+    var look by remember { mutableStateOf(false) }
+    var eq by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Glass({ look = true }) { Text("Tampilan") }
+        Glass({ eq = true }) { Text("Equalizer") }
+    }
+    if (look) LookPanel()
+    if (eq) EqualizerPanel()
 }
 
 @Composable

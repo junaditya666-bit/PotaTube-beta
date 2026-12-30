@@ -1,19 +1,46 @@
 package com.potatube.app
 
 import android.app.Application
+import android.content.Context
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
 
+/**
+ * RenderersFactory yang menyalurkan audio lewat mesin equalizer open-source.
+ * AudioProcessor dipasang saat membangun AudioSink, sehingga mengubah EQ
+ * di tengah pemutaran langsung terasa tanpa perlu memuat ulang video.
+ */
+@OptIn(UnstableApi::class)
+class EqRenderersFactory(ctx: Context, private val eq: AudioProcessor) : DefaultRenderersFactory(ctx) {
+    override fun buildAudioSink(
+        context: Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): androidx.media3.exoplayer.audio.AudioSink = DefaultAudioSink.Builder(context)
+        .setEnableFloatOutput(false)
+        .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+        .setAudioProcessors(arrayOf(eq))
+        .build()
+}
+
 class App : Application() {
+    /** Mesin equalizer open-source yang dipasang ke audio chain pemutar. */
+    val engine = EngineEqualizer()
+
     /** Satu pemutar utama; PlaybackService memakainya untuk background play. */
     val player: ExoPlayer by lazy {
-        ExoPlayer.Builder(this)
+        ExoPlayer.Builder(this, EqRenderersFactory(this, engine))
             .setAudioAttributes(AudioAttributes.DEFAULT, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -56,6 +83,10 @@ class App : Application() {
         NewPipe.init(Http, Localization(Region.language, Region.country), ContentCountry(Region.country))
         Prefs.init(this)
         Cloud.init(this)
+        // Eq.init sudah dipanggil Prefs.init; sekarang mesinnya dipasang ke pemutar
+        Eq.attach(engine)
+        // Keamanan akun Google berjalan di latar belakang
+        Guard.enforce(this)
         NotifyJob.schedule(this)
     }
 }

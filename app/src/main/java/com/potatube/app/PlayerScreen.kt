@@ -386,13 +386,27 @@ fun MiniPlayer(player: ExoPlayer, modifier: Modifier = Modifier, onExpand: () ->
         Box(Modifier.matchParentSize().backdropSource(backdrop)) { VideoSurface(player) }
         val max = LocalConfiguration.current.screenWidthDp - 24f
         val haptic = LocalView.current
-        // Tahan lalu geser: ke kiri/atas membesar, ke kanan/bawah mengecil
-        Box(Modifier.matchParentSize().clickable(onClick = onExpand).pointerInput(max) {
-            detectDragGesturesAfterLongPress(onDragStart = { haptic.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) }) { change, drag ->
-                change.consume()
-                miniW = (miniW - (drag.x + drag.y) / density).coerceIn(160f, max)
-            }
-        })
+        // Geser ke atas/kiri memperbesar ke tampilan nonton potrait; ketuk untuk memperbesar
+        var dragY by remember { mutableFloatStateOf(0f) }
+        Box(
+            Modifier.matchParentSize().clickable(onClick = onExpand).pointerInput(max) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = {
+                        haptic.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        dragY = 0f
+                    },
+                    onDragEnd = {
+                        // Geser cukup ke atas: buka tampilan potrait (tampilan nonton video)
+                        if (dragY < -40f) onExpand()
+                        dragY = 0f
+                    },
+                ) { change, drag ->
+                    change.consume()
+                    dragY += drag.y / density
+                    miniW = (miniW - (drag.x + drag.y) / density).coerceIn(160f, max)
+                }
+            },
+        )
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
         LiquidIconButton({ if (player.playWhenReady) player.pause() else player.play() }, Modifier.align(Alignment.TopStart).padding(6.dp)) {
             Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Putar atau jeda", tint = Color.White)
