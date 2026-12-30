@@ -51,7 +51,7 @@ fun StreamInfoItem.video(channelName: String = "", channelLink: String = "", cha
     uploaderName?.takeIf { it.isNotEmpty() } ?: channelName,
     uploaderUrl?.takeIf { it.isNotEmpty() } ?: channelLink,
     thumbnails.medium(), duration, uploaderAvatars.best() ?: channelAvatar,
-    viewCount, uploadDate?.date()?.time,
+    viewCount, uploadDate?.instant?.toEpochMilli(),
 )
 
 class Comment(val name: String, val text: String, val avatar: String?, val thread: Page?, val count: Int, val channel: String?) {
@@ -126,7 +126,7 @@ object Yt {
 
     /** Filter publishedAfter: hanya video yang diunggah dalam [days] hari terakhir (null = tidak diketahui, dibiarkan). */
     private fun StreamInfoItem.fresh(days: Int): Boolean {
-        val date = uploadDate?.date()?.time ?: return true
+        val date = uploadDate?.instant?.toEpochMilli() ?: return true
         return System.currentTimeMillis() - date <= days * day
     }
 
