@@ -1,33 +1,11 @@
 package com.potatube.app
 
-import android.content.Context
-import android.content.Intent
-import android.media.audiofx.Equalizer as SystemFx
-import android.media.audiofx.AudioEffect
 import androidx.annotation.OptIn
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.*
 
 /**
@@ -101,7 +79,7 @@ class EngineEqualizer : BaseAudioProcessor() {
         val pre = 10.0.pow(-peak / 20.0)
         repeat(frames) {
             for (ch in 0 until channels) {
-                var x = inputBuffer.short.toDouble()
+                var x = inputBuffer.short().toDouble()
                 for (b in 0 until 10) {
                     val g = gains[b]
                     if (abs(g) <= 0.05f) continue
