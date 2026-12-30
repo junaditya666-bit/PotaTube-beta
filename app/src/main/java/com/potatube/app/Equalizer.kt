@@ -79,7 +79,7 @@ class EngineEqualizer : BaseAudioProcessor() {
         val pre = 10.0.pow(-peak / 20.0)
         repeat(frames) {
             for (ch in 0 until channels) {
-                var x = inputBuffer.short().toDouble()
+                var x = inputBuffer.getShort().toDouble()
                 for (b in 0 until 10) {
                     val g = gains[b]
                     if (abs(g) <= 0.05f) continue
