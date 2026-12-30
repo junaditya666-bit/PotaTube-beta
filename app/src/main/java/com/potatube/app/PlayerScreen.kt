@@ -105,6 +105,22 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var scrub by remember { mutableStateOf<Float?>(null) }
+    var maxWatchedMs by remember(url) { mutableLongStateOf(0L) }
+    var trackedDurationMs by remember(url) { mutableLongStateOf(0L) }
+    var trackedInfo by remember(url) { mutableStateOf(info) }
+    LaunchedEffect(info, url) { if (info != null) trackedInfo = info }
+
+    DisposableEffect(url) {
+        onDispose {
+            val loaded = trackedInfo ?: return@onDispose
+            val d = trackedDurationMs.takeIf { it > 0L } ?: (loaded.duration * 1000L)
+            if (d > 0L && maxWatchedMs > 0L) {
+                val pct = maxWatchedMs.toFloat() / d.toFloat()
+                val v = Video(url, loaded.name, loaded.uploaderName.orEmpty(), loaded.uploaderUrl.orEmpty(), loaded.thumbnails.best(), loaded.duration)
+                Cloud.recordRetention(v, pct, loaded.category.orEmpty())
+            }
+        }
+    }
 
     // 0 = layar penuh, 1 = sudah jadi pratinjau di kanan bawah
     // Dibuka dari pratinjau: putar balik animasi mengecil
@@ -144,6 +160,8 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
             playing = player.playWhenReady && player.playbackState != Player.STATE_ENDED
             position = player.currentPosition
             duration = player.duration.coerceAtLeast(0L)
+            if (position > maxWatchedMs) maxWatchedMs = position
+            if (duration > 0L) trackedDurationMs = duration
             view.keepScreenOn = player.isPlaying
             delay(250)
         }
@@ -422,9 +440,10 @@ private fun WatchInfo(info: StreamInfo, video: Video, channel: Video, onComments
             }
             Act(if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown, "Tidak suka") {
                 if (!disliked && liked) Cloud.toggle("likes", video)
+                if (!disliked) Cloud.recordEngagement(video, "dislike")
                 dislike(!disliked)
             }
-            Act(Icons.Rounded.Share, "Bagikan") { share(ctx, video.url) }
+            Act(Icons.Rounded.Share, "Bagikan") { Cloud.recordEngagement(video, "share"); share(ctx, video.url) }
             Box {
                 Act(Icons.Rounded.MoreVert, "Lainnya") { more = true }
                 DropdownMenu(more, { more = false }) {

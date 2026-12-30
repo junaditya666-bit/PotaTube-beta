@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.stream.StreamInfo
 
@@ -86,12 +87,13 @@ fun ShortsScreen(active: Boolean) {
         onDispose { player.release() }
     }
 
-    // Isi awal, lalu tambah saat mendekati akhir daftar
+    // Isi awal, lalu tambah saat mendekati akhir daftar dengan penyaringan anti-duplikat ketat
     LaunchedEffect(pager.currentPage, attempt) {
         if (pager.currentPage >= shortsCache.size - 3) {
             try {
-                val more = Yt.shorts(Cloud.library["subs"].orEmpty().map { it.url }, Cloud.liked)
-                shortsCache.addAll(more.filter { candidate -> shortsCache.none { Cloud.key(it.url) == Cloud.key(candidate.url) } })
+                val existingIds = shortsCache.map { Cloud.key(it.url) }.toSet()
+                val more = Yt.shorts(Cloud.library["subs"].orEmpty().map { it.url }, Cloud.liked, excludeIds = existingIds)
+                shortsCache.addAll(more.filter { candidate -> Cloud.key(candidate.url) !in existingIds }.distinctBy { Cloud.key(it.url) })
                 if (shortsCache.isEmpty()) error = "Shorts belum ditemukan"
             } catch (e: CancellationException) {
                 throw e
@@ -102,6 +104,33 @@ fun ShortsScreen(active: Boolean) {
     }
 
     val current = shortsCache.getOrNull(pager.settledPage)?.url
+    var watchedMs by remember(current) { mutableLongStateOf(0L) }
+    var shortDurationMs by remember(current) { mutableLongStateOf(0L) }
+    var trackedShort by remember(current) { mutableStateOf(shortsCache.getOrNull(pager.settledPage)) }
+    var trackedCategory by remember(current) { mutableStateOf("") }
+
+    // Lacak durasi tonton & looping (>100%) pada Shorts yang sedang aktif
+    LaunchedEffect(current, active, paused) {
+        if (current == null || !active || paused) return@LaunchedEffect
+        while (true) {
+            delay(250)
+            if (player.isPlaying) {
+                watchedMs += 250L
+                val d = player.duration
+                if (d > 0L) shortDurationMs = d
+            }
+        }
+    }
+    DisposableEffect(current) {
+        onDispose {
+            val v = trackedShort ?: return@onDispose
+            val d = shortDurationMs.takeIf { it > 0L } ?: (v.duration * 1000L)
+            if (d > 0L && watchedMs > 0L) {
+                val pct = watchedMs.toFloat() / d.toFloat()
+                Cloud.recordRetention(v, pct, trackedCategory)
+            }
+        }
+    }
     LaunchedEffect(current, attempt) {
         player.stop()
         player.clearMediaItems()
@@ -116,7 +145,11 @@ fun ShortsScreen(active: Boolean) {
             val loaded = Yt.info(current)
             play(ctx.applicationContext, player, current, loaded, loaded.qualities().pick(cap), 0)
             info = loaded
-            if (active) Cloud.record(Video(current, loaded.name, loaded.uploaderName.orEmpty(), loaded.uploaderUrl.orEmpty(), loaded.thumbnails.best()))
+            val vLoaded = Video(current, loaded.name, loaded.uploaderName.orEmpty(), loaded.uploaderUrl.orEmpty(), loaded.thumbnails.best(), loaded.duration)
+            trackedShort = vLoaded
+            trackedCategory = loaded.category.orEmpty()
+            if (loaded.duration > 0L) shortDurationMs = loaded.duration * 1000L
+            if (active) Cloud.record(vLoaded)
             ready = current
             skipped = 0
         } catch (e: CancellationException) {
@@ -196,7 +229,7 @@ fun ShortsScreen(active: Boolean) {
                             Icon(Icons.AutoMirrored.Rounded.Comment, "Komentar")
                         }
                         SocialButton("saved", video, Icons.Rounded.BookmarkBorder, Icons.Rounded.Bookmark, "Simpan", iconOnly = true)
-                        Glass({ share(ctx, video.url) }) {
+                        Glass({ Cloud.recordEngagement(video, "share"); share(ctx, video.url) }) {
                             Icon(TikTokShare, "Bagikan")
                         }
                     }
