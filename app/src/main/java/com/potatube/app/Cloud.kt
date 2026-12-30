@@ -28,9 +28,6 @@ import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CopyOnWriteArrayList
 
 data class Me(val uid: String, val name: String)
 
@@ -64,16 +61,6 @@ object Cloud {
     private var slot = "[DEFAULT]"
     private var watcher: FirebaseAuth.AuthStateListener? = null
 
-    // Cache lokal profil minat pengguna (cepat di memori, tersimpan di SharedPreferences & Firestore)
-    private val topicScores = ConcurrentHashMap<String, Double>()
-    private val channelScores = ConcurrentHashMap<String, Double>()
-    private val searchHistory = CopyOnWriteArrayList<String>()
-    private val stopWords = setOf(
-        "yang", "dan", "ini", "itu", "dari", "untuk", "dengan", "pada", "adalah", "tidak", "bisa", "akan",
-        "juga", "atau", "dalam", "oleh", "agar", "karena", "saat", "sudah", "belum", "lagi", "banget",
-        "video", "shorts", "official", "full", "episode", "part", "terbaru", "viral", "hari", "the", "and", "with", "for",
-    )
-
     // Tiap akun punya instance Firebase sendiri, jadi sesinya tersimpan tanpa menyimpan password
     private fun app(name: String): FirebaseApp = FirebaseApp.getApps(context!!).firstOrNull { it.name == name }
         ?: FirebaseApp.initializeApp(context!!, FirebaseApp.getInstance().options, name)
@@ -82,10 +69,9 @@ object Cloud {
     val db get() = FirebaseFirestore.getInstance(app(slot))
 
     fun init(ctx: Context) {
-        context = ctx.applicationContext
-        loadLocalProfile()
         enabled = FirebaseApp.getApps(ctx).isNotEmpty()
         if (!enabled) return
+        context = ctx.applicationContext
         accounts = store().getString("list", "").orEmpty().split("\n").mapNotNull { line ->
             line.split("\t").takeIf { it.size == 2 }?.let { it[0] to it[1] }
         }
@@ -144,26 +130,6 @@ object Cloud {
                 val other = (d.get("members") as? List<*>)?.firstOrNull { it != uid } as? String ?: ""
                 Friend(d.id, other, d.getString(if (incoming) "fromName" else "toName").orEmpty(), d.getBoolean("ok") == true, incoming)
             }
-        } + db.document("users/$uid/signals/profile").addSnapshotListener { doc, _ ->
-            if (doc != null && doc.exists()) {
-                (doc.get("topics") as? Map<*, *>)?.forEach { (k, v) ->
-                    val key = k as? String ?: return@forEach
-                    val score = (v as? Number)?.toDouble() ?: return@forEach
-                    topicScores.merge(key, score) { old, remote -> maxOf(old, remote) }
-                }
-                (doc.get("channels") as? Map<*, *>)?.forEach { (k, v) ->
-                    val key = k as? String ?: return@forEach
-                    val score = (v as? Number)?.toDouble() ?: return@forEach
-                    channelScores.merge(key, score) { old, remote -> maxOf(old, remote) }
-                }
-                (doc.get("searches") as? List<*>)?.mapNotNull { it as? String }?.forEach { q ->
-                    if (q !in searchHistory) searchHistory.add(q)
-                }
-                saveLocalProfile()
-            }
-        } + db.document("users/$uid/signals/seen").addSnapshotListener { doc, _ ->
-            val ids = (doc?.get("ids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
-            if (ids.isNotEmpty()) Region.mergeSeen(ids)
         }
     }
 
@@ -183,16 +149,8 @@ object Cloud {
         val uid = me?.uid ?: return
         if (v.url.isEmpty()) return
         val doc = db.document("users/$uid/$kind/${key(v.url)}")
-        if (has(kind, v.url)) {
-            doc.delete()
-        } else {
-            doc.set(data(v))
-            when (kind) {
-                "likes" -> recordEngagement(v, "like")
-                "subs" -> recordEngagement(v, "subscribe")
-                "saved" -> recordEngagement(v, "save")
-            }
-        }
+        if (has(kind, v.url)) doc.delete()
+        else doc.set(data(v))
     }
 
     private fun data(v: Video) =
@@ -207,172 +165,8 @@ object Cloud {
 
     fun clearHistory() {
         Region.forget()
-        topicScores.clear()
-        channelScores.clear()
-        searchHistory.clear()
-        saveLocalProfile()
         val uid = me?.uid ?: return
         library["history"].orEmpty().forEach { db.document("users/$uid/history/${key(it.url)}").delete() }
-        db.document("users/$uid/signals/profile").delete()
-        db.document("users/$uid/signals/seen").delete()
-    }
-
-    // --- Pelacakan Perilaku & Profil Minat Pengguna (FYP) ---
-
-    private fun profileStore() = context?.getSharedPreferences("interest_profile", Context.MODE_PRIVATE)
-
-    private fun loadLocalProfile() {
-        val sp = profileStore() ?: return
-        runCatching {
-            val tJson = JSONObject(sp.getString("topics", "{}") ?: "{}")
-            tJson.keys().forEach { k -> topicScores[k] = tJson.optDouble(k, 0.0) }
-            val cJson = JSONObject(sp.getString("channels", "{}") ?: "{}")
-            cJson.keys().forEach { k -> channelScores[k] = cJson.optDouble(k, 0.0) }
-            searchHistory.clear()
-            sp.getString("searches", "").orEmpty().split("\n").filter { it.isNotBlank() }.forEach { searchHistory.add(it) }
-        }
-    }
-
-    private fun saveLocalProfile() {
-        val sp = profileStore() ?: return
-        val topTopics = topicScores.entries.sortedByDescending { kotlin.math.abs(it.value) }.take(80)
-        val topChannels = channelScores.entries.sortedByDescending { kotlin.math.abs(it.value) }.take(80)
-        val tObj = JSONObject().apply { topTopics.forEach { put(it.key, it.value) } }
-        val cObj = JSONObject().apply { topChannels.forEach { put(it.key, it.value) } }
-        sp.edit()
-            .putString("topics", tObj.toString())
-            .putString("channels", cObj.toString())
-            .putString("searches", searchHistory.take(25).joinToString("\n"))
-            .apply()
-    }
-
-    private fun syncProfileToCloud() {
-        val uid = me?.uid ?: return
-        if (!enabled) return
-        val topTopics = topicScores.entries.sortedByDescending { kotlin.math.abs(it.value) }.take(60).associate { it.key to it.value }
-        val topChannels = channelScores.entries.sortedByDescending { kotlin.math.abs(it.value) }.take(60).associate { it.key to it.value }
-        db.document("users/$uid/signals/profile").set(
-            mapOf(
-                "topics" to topTopics,
-                "channels" to topChannels,
-                "searches" to searchHistory.take(20).toList(),
-                "updatedAt" to System.currentTimeMillis(),
-            ),
-            SetOptions.merge(),
-        )
-    }
-
-    fun syncSeen(ids: List<String>) {
-        val uid = me?.uid ?: return
-        if (!enabled || ids.isEmpty()) return
-        val merged = (ids + Region.seenIds()).distinct().take(500)
-        db.document("users/$uid/signals/seen").set(
-            mapOf("ids" to merged, "updatedAt" to System.currentTimeMillis()),
-            SetOptions.merge(),
-        )
-    }
-
-    private fun extractKeywords(text: String): List<String> = text.lowercase()
-        .split(Regex("[^\\p{L}\\p{N}]+"))
-        .filter { it.length >= 3 && it !in stopWords && !it.all { c -> c.isDigit() } }
-        .distinct()
-        .take(5)
-
-    private fun applyDelta(video: Video, delta: Double, category: String = "") {
-        val chKey = key(video.channelUrl).ifEmpty { video.channel.lowercase() }
-        if (chKey.isNotBlank()) {
-            channelScores.merge(chKey, delta) { old, d -> (old + d).coerceIn(-120.0, 200.0) }
-        }
-        val tokens = extractKeywords(video.title) + listOf(category.lowercase().trim()).filter { it.length >= 3 }
-        tokens.distinct().forEach { token ->
-            topicScores.merge(token, delta * 0.7) { old, d -> (old + d).coerceIn(-120.0, 200.0) }
-        }
-        saveLocalProfile()
-        syncProfileToCloud()
-    }
-
-    /**
-     * Catat retensi tonton & looping:
-     * - >= 70% (atau looping > 100% di Shorts) = +30 (atau +40 jika looping)
-     * - < 10% (skip cepat) = penalti -20
-     */
-    fun recordRetention(video: Video, watchPercent: Float, category: String = "") {
-        if (!Prefs.history || video.url.isEmpty()) return
-        val delta = when {
-            watchPercent >= 1.0f -> 40.0
-            watchPercent >= 0.70f -> 30.0
-            watchPercent in 0.005f..0.10f -> -20.0
-            else -> return
-        }
-        applyDelta(video, delta, category)
-        val uid = me?.uid ?: return
-        if (!enabled) return
-        db.document("users/$uid/signals/ret_${key(video.url)}").set(
-            mapOf(
-                "videoId" to key(video.url),
-                "channelId" to key(video.channelUrl),
-                "categoryId" to category,
-                "watchPercent" to watchPercent.toDouble(),
-                "delta" to delta,
-                "ts" to System.currentTimeMillis(),
-            ),
-            SetOptions.merge(),
-        )
-    }
-
-    /** Catat sinyal interaksi eksplisit (like, subscribe, share, save, dislike). */
-    fun recordEngagement(video: Video, action: String) {
-        if (video.url.isEmpty()) return
-        val delta = when (action) {
-            "like" -> 35.0
-            "subscribe" -> 45.0
-            "share" -> 40.0
-            "save" -> 30.0
-            "dislike" -> -35.0
-            else -> return
-        }
-        applyDelta(video, delta)
-    }
-
-    /** Simpan riwayat pencarian dan perkuat afinitas topik terkait. */
-    fun recordSearch(query: String) {
-        val clean = query.trim()
-        if (clean.length < 2) return
-        searchHistory.removeAll { it.equals(clean, ignoreCase = true) }
-        searchHistory.add(0, clean)
-        while (searchHistory.size > 25) searchHistory.removeAt(searchHistory.lastIndex)
-        extractKeywords(clean).forEach { token ->
-            topicScores.merge(token, 25.0) { old, d -> (old + d).coerceIn(-120.0, 200.0) }
-        }
-        saveLocalProfile()
-        syncProfileToCloud()
-    }
-
-    /** Daftar topik teratas pengguna dari retensi tonton, interaksi, dan pencarian. */
-    fun topUserTopics(limit: Int = 8): List<String> {
-        val fromScores = topicScores.entries
-            .filter { it.value >= 15.0 }
-            .sortedByDescending { it.value }
-            .map { it.key }
-        val fromSearch = searchHistory.take(5)
-        return (fromSearch + fromScores).distinctBy { it.lowercase() }.take(limit)
-    }
-
-    fun topicScore(text: String): Double {
-        if (topicScores.isEmpty()) return 0.0
-        val tokens = extractKeywords(text)
-        if (tokens.isEmpty()) return 0.0
-        return tokens.sumOf { topicScores[it] ?: 0.0 }
-    }
-
-    fun channelScore(channelKey: String): Double = channelScores[channelKey] ?: 0.0
-
-    /** true bila pengguna memang memiliki riwayat menonton topik beraksara non-Latin. */
-    fun hasNonLatinAffinity(): Boolean {
-        val allowed = setOf("LATIN", "COMMON", "INHERITED")
-        return topicScores.entries.any { (k, v) ->
-            v >= 20.0 && k.any { it.isLetter() && Character.UnicodeScript.of(it.code).name !in allowed }
-        }
     }
 
     fun addFriend(other: String, name: String) {

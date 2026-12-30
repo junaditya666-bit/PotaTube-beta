@@ -91,12 +91,7 @@ private fun ShortsGrid(shorts: List<Video>) {
 private var kept by mutableStateOf<List<Video>?>(null)
 private var store: SharedPreferences? = null
 
-fun refreshFeed() {
-    kept = null
-    feedCache.clear()
-    Yt.rotateQueries()
-    feedRound++
-}
+fun refreshFeed() { kept = null; feedCache.clear(); feedRound++ }
 
 /** [resumed] = app dibuka lagi tanpa dihapus dari recents. */
 fun restoreFeed(ctx: Context, resumed: Boolean) {
@@ -162,7 +157,6 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
         if (term.isEmpty()) return
         history = (listOf(term) + history.filterNot { it.equals(term, true) }).take(10)
         prefs.edit().putString("history", history.joinToString("\n")).apply()
-        Cloud.recordSearch(term)
         text = term
         query = term
         searching = false
@@ -178,53 +172,17 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
     BackHandler(searching) { searching = false; text = query }
     LaunchedEffect(videos, error) { if (videos != null || error != null) pulling = false }
 
-    var loadingMore by remember { mutableStateOf(false) }
-
     LaunchedEffect(key, attempt) {
         if (feedCache[key] != null || (query.isEmpty() && kept != null)) return@LaunchedEffect
         error = null
         try {
             val result = if (query.isEmpty()) Yt.feed(subs, liked) else Yt.search(query)
-            val clean = result.distinctBy { Cloud.key(it.url) }
-            feedCache[key] = clean
-            if (query.isEmpty()) keep("videos", clean)
+            feedCache[key] = result
+            if (query.isEmpty()) keep("videos", result)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             error = e.message ?: e.javaClass.simpleName
-        }
-    }
-
-    // Infinite scroll pagination untuk beranda FYP dengan penyaringan anti-duplikat ketat
-    val nearBottom by remember {
-        derivedStateOf {
-            val total = list.layoutInfo.totalItemsCount
-            val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 6 && last >= total - 4
-        }
-    }
-    LaunchedEffect(nearBottom, query, key) {
-        if (!nearBottom || query.isNotEmpty() || loadingMore) return@LaunchedEffect
-        val currentList = videos ?: return@LaunchedEffect
-        if (currentList.isEmpty()) return@LaunchedEffect
-        loadingMore = true
-        try {
-            val shownIds = currentList.map { Cloud.key(it.url) }.toSet()
-            val more = Yt.feedMore(subs, liked, shownIds)
-                .filter { Cloud.key(it.url) !in shownIds }
-                .distinctBy { Cloud.key(it.url) }
-            if (more.isNotEmpty()) {
-                val merged = (currentList + more).distinctBy { Cloud.key(it.url) }
-                kept = null
-                feedCache[key] = merged
-                keep("videos", merged)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // Biarkan feed yang sudah ada tetap tampil jika muat halaman lanjutan gagal
-        } finally {
-            loadingMore = false
         }
     }
 
@@ -265,13 +223,10 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
                 }
             }
             when {
-                videos != null -> {
-                    videos.chunked(4).forEachIndexed { i, group ->
-                        items(group, key = { Cloud.key(it.url) }) { VideoCard(it, preview = true) { open(it.url) } }
-                        val four = homeShorts.drop(i * 4).take(4)
-                        if (query.isEmpty() && group.size == 4 && four.size == 4) item { ShortsGrid(four) }
-                    }
-                    if (loadingMore) item { Loading() }
+                videos != null -> videos.chunked(4).forEachIndexed { i, group ->
+                    items(group) { VideoCard(it, preview = true) { open(it.url) } }
+                    val four = homeShorts.drop(i * 4).take(4)
+                    if (query.isEmpty() && group.size == 4 && four.size == 4) item { ShortsGrid(four) }
                 }
                 error != null -> item { Notice("Gagal memuat: $error", "Coba lagi") { attempt++ } }
                 else -> item { Loading() }
