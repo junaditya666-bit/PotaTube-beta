@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.stream.StreamInfo
 
@@ -73,6 +74,9 @@ fun ShortsScreen(active: Boolean) {
     var menu by remember { mutableStateOf(false) }
     var desc by remember { mutableStateOf<StreamInfo?>(null) }
     var commentsFor by remember { mutableStateOf<String?>(null) }
+    // Retensi Shorts: jumlah looping (RepeatMode ONE) dan penanda sinyal yang sudah dikirim
+    var loops by remember { mutableIntStateOf(0) }
+    var reported by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         player.addListener(object : Player.Listener {
@@ -82,8 +86,41 @@ fun ShortsScreen(active: Boolean) {
                 if (cap > 144) { cap = if (cap > 360) 360 else 144; attempt++ }
                 else error = "Gagal memutar (${e.errorCodeName})"
             }
+
+            // RepeatMode ONE: video berakhir dan kembali ke awal = satu looping
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION) loops++
+            }
         })
         onDispose { player.release() }
+    }
+
+    // Snapshot video yang sedang/telah diputar: url, posisi terjauh, durasi, jumlah looping
+    var lastPlayed by remember { mutableStateOf(Triple("", 0L, 0L)) }
+
+    // Poll retensi tiap 500ms: looping (>100%) langsung dicatat sebagai sinyal positif
+    LaunchedEffect(current) {
+        if (current == null) return@LaunchedEffect
+        loops = 0
+        while (true) {
+            delay(500)
+            val d = player.duration
+            if (d > 0) lastPlayed = Triple(current, maxOf(lastPlayed.second.takeIf { lastPlayed.first == current } ?: 0L, player.currentPosition), d)
+            if (loops >= 1 && reported != "$current\u0001loop" && ready == current) {
+                reported = "$current\u0001loop"
+                Taste.watched(Video(current, info?.name.orEmpty(), info?.uploaderName.orEmpty(), info?.uploaderUrl.orEmpty()), 100, short = true, looped = true)
+            }
+        }
+    }
+    // Saat pindah halaman: retensi video yang ditinggalkan dihitung dari snapshot (sebelum pemutar di-reset)
+    // <10% = skip (penalti), >=70% = minat
+    LaunchedEffect(current) {
+        val (url, pos, dur) = lastPlayed
+        if (url.isNotEmpty() && url != current && reported != "$url\u0001pct") {
+            reported = "$url\u0001pct"
+            val pct = if (dur <= 0) 0 else (pos * 100 / dur).toInt().coerceIn(0, 100)
+            Taste.watched(Video(url, info?.takeIf { it.url == url }?.name.orEmpty(), info?.uploaderName.orEmpty(), info?.uploaderUrl.orEmpty()), pct, short = true, looped = loops >= 1)
+        }
     }
 
     // Isi awal, lalu tambah saat mendekati akhir daftar
@@ -196,7 +233,7 @@ fun ShortsScreen(active: Boolean) {
                             Icon(Icons.AutoMirrored.Rounded.Comment, "Komentar")
                         }
                         SocialButton("saved", video, Icons.Rounded.BookmarkBorder, Icons.Rounded.Bookmark, "Simpan", iconOnly = true)
-                        Glass({ share(ctx, video.url) }) {
+                        Glass({ Cloud.shared(video); share(ctx, video.url) }) {
                             Icon(TikTokShare, "Bagikan")
                         }
                     }

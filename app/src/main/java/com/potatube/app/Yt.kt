@@ -37,6 +37,9 @@ data class Video(
     val thumb: String? = null,
     val duration: Long = 0,
     val avatar: String? = null,
+    /** Jumlah view & waktu unggah dari hasil pencarian (-1/null bila tidak diketahui). */
+    val views: Long = -1,
+    val publishedMs: Long? = null,
 )
 
 fun List<Image>.best(): String? = maxByOrNull { it.height }?.url
@@ -48,6 +51,7 @@ fun StreamInfoItem.video(channelName: String = "", channelLink: String = "", cha
     uploaderName?.takeIf { it.isNotEmpty() } ?: channelName,
     uploaderUrl?.takeIf { it.isNotEmpty() } ?: channelLink,
     thumbnails.medium(), duration, uploaderAvatars.best() ?: channelAvatar,
+    viewCount, uploadDate?.time,
 )
 
 class Comment(val name: String, val text: String, val avatar: String?, val thread: Page?, val count: Int, val channel: String?) {
@@ -110,7 +114,41 @@ object Yt {
         org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(yt, url).relatedItems.map { it.video() }
     }
 
-    // YouTube sudah menghapus halaman Trending: "viral" diambil dari topik acak di negara pengguna
+    // YouTube sudah menghapus halaman Trending: trending lokal diambil dari topik populer negara pengguna
+
+    private suspend fun <T> gather(items: List<T>, load: suspend (T) -> List<Video>): List<Video> = coroutineScope {
+        items.map { async { runCatching { load(it) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
+    }
+
+    private val day = 86_400_000L
+
+    private fun StreamInfoItem.isShort() = isShortFormContent || duration in 1L..62L
+
+    /** Filter publishedAfter: hanya video yang diunggah dalam [days] hari terakhir (null = tidak diketahui, dibiarkan). */
+    private fun StreamInfoItem.fresh(days: Int): Boolean {
+        val date = uploadDate?.time ?: return true
+        return System.currentTimeMillis() - date <= days * day
+    }
+
+    // ---- Kandidat FYP: 50% viral sesuai minat, 30% trending lokal, 20% langganan ----
+
+    /** Pemicu tren untuk query rotation agar tiap refresh memakai variasi kata kunci yang berbeda. */
+    private val triggers = listOf("viral", "terbaru", "hari ini", "trending", "populer")
+
+    /** Seed keyword lokal Indonesia untuk cold start (pengguna belum punya riwayat). */
+    private val seeds = listOf(
+        "podcast indonesia", "gaming indonesia", "vlog terbaru", "musik indo", "viral hari ini",
+        "komedi indonesia", "kuliner indonesia", "berita indonesia", "olahraga indonesia", "teknologi indonesia",
+    )
+
+    /** Query viral personal: topik minat + pemicu tren bergiliran; cold start memakai seed lokal acak. */
+    private fun viralQueries(short: Boolean, offset: Int = 0): List<String> {
+        val topics = Taste.topUserTopics(4).ifEmpty { seeds.shuffled().take(4) }
+        val tag = if (short) " #shorts" else ""
+        return topics.mapIndexed { i, topic -> "$topic ${triggers[(i + offset) % triggers.size]}$tag" }
+    }
+
+    /** Trending lokal nasional (setara chart mostPopular region pengguna): topik populer negara. */
     private suspend fun popular(): List<Video> {
         val topics = if (Region.country == "ID") listOf("viral hari ini", "trending indonesia", "komedi indonesia", "kuliner viral indonesia",
             "musik indonesia terbaru", "berita viral indonesia", "game indonesia", "horor indonesia", "vlog seru indonesia",
@@ -121,21 +159,7 @@ object Yt {
         }
     }
 
-    private suspend fun <T> gather(items: List<T>, load: suspend (T) -> List<Video>): List<Video> = coroutineScope {
-        items.map { async { runCatching { load(it) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
-    }
-
-    private fun StreamInfoItem.isShort() = isShortFormContent || duration in 1L..62L
-
-    private suspend fun related(url: String): List<Video> =
-        info(url).relatedItems.filterIsInstance<StreamInfoItem>().filterNot { it.isShort() }.map { it.video() }
-
-    private suspend fun findShorts(query: String): List<Video> = io { find(query).filter { it.isShort() }.map { it.video() } }
-
-    private fun keywords(title: String) = title.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
-        .filter { it.length > 3 && it != "shorts" && it != "video" }.take(4).joinToString(" ")
-
-    /** Rekomendasi dari channel lain: yang cocok dengan banyak acuan didahulukan, maksimal 2 per channel. */
+    /** Rekomendasi dari channel lain: buang channel yang sudah di-subscribe/liked, maksimal 2 per channel. */
     private fun discover(found: List<Video>, subs: List<String>, liked: List<Video>): List<Video> {
         val followed = (subs + liked.map { it.channelUrl }).filter { it.isNotEmpty() }.map { Cloud.key(it) }.toSet()
         val seen = liked.map { Cloud.key(it.url) }.toSet()
@@ -145,33 +169,52 @@ object Yt {
             .filter { perChannel.merge(it.channel, 1, Int::plus)!! <= 2 }
     }
 
-    /** Satu video langganan tiap tiga video serupa. */
+    /** Satu video langganan tiap sepuluh video lain agar langganan tidak mendominasi. */
     private fun mix(mine: List<Video>, extra: List<Video>): List<Video> {
         val own = mine.iterator()
         val mixed = extra.chunked(10).flatMap { if (own.hasNext()) it + own.next() else it }
         return (mixed + own.asSequence()).distinctBy { it.url }
     }
 
-    /** Terutama video viral acak dari negara pengguna, diselingi yang serupa riwayat; langganan hanya sedikit. */
+    private fun rank(list: List<Video>) = Region.rank(
+        list, list.associate { Cloud.key(it.url) to it.views }, list.associate { Cloud.key(it.url) to it.publishedMs },
+    )
+
+    /**
+     * Feed beranda: 50% viral sesuai minat (publishedAfter 7 hari, query rotation),
+     * 30% trending lokal nasional, 20% langganan (maks 1 channel, 2 video terbaru).
+     */
     suspend fun feed(subs: List<String>, liked: List<Video>): List<Video> {
-        val watched = Region.watched()
+        val watched = Region.watched().map { Cloud.key(it.url) }.toSet()
+        val viral = discover(gather(viralQueries(false)) { q ->
+            io { find(q).filter { !it.isShort() && it.fresh(7) }.map { it.video() } }
+        }, subs, liked).filterNot { Cloud.key(it.url) in watched }
+        val trending = discover(popular(), subs, liked).filterNot { Cloud.key(it.url) in watched }
         val mine = gather(subs.shuffled().take(1)) { channel(it).take(2) }.shuffled().take(1)
-        val seeds = (watched.take(6) + liked.shuffled().take(3)).distinctBy { it.url }.shuffled().take(4)
-        val similar = discover(gather(seeds) { related(it.url) }, subs, liked).take(20)
-        val viral = discover(popular(), subs, liked)
-        val old = watched.map { Cloud.key(it.url) }.toSet()
-        val extra = Region.rank((viral + similar).filter { Cloud.key(it.url) !in old })
-        return Region.unseen(mix(mine, extra)).take(60).also { Region.markSeen(it) }
+        val pool = viral.take(30) + trending.take(18)
+        return Region.unseen(mix(mine, rank(pool))).take(60).also { Region.markSeen(it) }
     }
 
+    /** Halaman berikutnya untuk infinite scroll: query rotation dengan offset halaman agar kandidat berbeda. */
+    suspend fun moreFeed(subs: List<String>, liked: List<Video>, page: Int): List<Video> {
+        val watched = Region.watched().map { Cloud.key(it.url) }.toSet()
+        val viral = discover(gather(viralQueries(false, page)) { q ->
+            io { find(q).filter { !it.isShort() && it.fresh(7) }.map { it.video() } }
+        }, subs, liked).filterNot { Cloud.key(it.url) in watched }
+        val mine = gather(subs.shuffled().take(1)) { channel(it).take(2) }.shuffled().take(1)
+        return Region.unseen(mix(mine, rank(viral))).take(60).also { Region.markSeen(it) }
+    }
+
+    /** Shorts: "#shorts indonesia", "shorts viral", "[topik] #shorts", publishedAfter 7 hari. */
     suspend fun shorts(subs: List<String>, liked: List<Video>): List<Video> {
         val mine = gather(subs.shuffled().take(1)) { channel(it, ChannelTabs.SHORTS).take(1) }
-        val seeds = (Region.watched().take(4) + liked.shuffled().take(3)).distinctBy { it.url }.shuffled().take(3)
-        val topics = if (Region.country == "ID") listOf("lucu", "viral", "fyp", "game", "kuliner", "kucing", "musik", "olahraga", "komedi", "horor")
-        else listOf("funny", "viral", "fyp", "game", "food", "cat", "music", "sports", "comedy", "horror")
-        val queries = topics.shuffled().take(4).map { "#shorts $it ${Region.name}" } + seeds.map { "${keywords(it.title)} #shorts" }
-        val extra = discover(gather(queries) { findShorts(it).take(10) }, subs, liked)
-        return Region.unseen(mix(mine, Region.rank(extra))).also { Region.markSeen(it) }
+        val topics = Taste.topUserTopics(3)
+        val queries = listOf("#shorts indonesia", "shorts viral", "#shorts ${Region.name}") +
+            (if (topics.isEmpty()) seeds.shuffled().take(3).map { "$it #shorts" } else topics.map { "$it #shorts" })
+        val extra = discover(gather(queries) { q ->
+            io { find(q).filter { it.isShort() && it.fresh(7) }.map { it.video() } }.take(12)
+        }, subs, liked)
+        return Region.unseen(mix(mine, rank(extra))).also { Region.markSeen(it) }
     }
 
     private val infoCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, StreamInfo>>()

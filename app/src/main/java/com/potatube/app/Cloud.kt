@@ -150,11 +150,41 @@ object Cloud {
         if (v.url.isEmpty()) return
         val doc = db.document("users/$uid/$kind/${key(v.url)}")
         if (has(kind, v.url)) doc.delete()
-        else doc.set(data(v))
+        else {
+            doc.set(data(v))
+            // Sinyal minat hanya saat menambah (bukan saat membatalkan like/subscribe)
+            if (kind == "likes" || kind == "subs") Taste.engaged(kind, v)
+        }
     }
+
+    /** Sinyal share; dipanggil dari tombol Bagikan di player dan Shorts. */
+    fun shared(v: Video) = Taste.engaged("share", v)
 
     private fun data(v: Video) =
         mapOf("url" to v.url, "title" to v.title, "channel" to v.channel, "channelUrl" to v.channelUrl, "thumb" to v.thumb)
+
+    /**
+     * Sinyal minat (retensi, like, subscribe, share) ke Firestore: users/{uid}/signals/{videoId}.
+     * Disimpan dengan merge agar sinyal untuk video yang sama bertumpuk, bukan menimpa.
+     * Aman dipanggil tanpa login atau saat Firestore gagal: profil minat lokal tetap jalan.
+     */
+    fun signal(videoId: String, fields: Map<String, Any>) {
+        val uid = me?.uid ?: return
+        if (!enabled || videoId.isEmpty()) return
+        runCatching { db.document("users/$uid/signals/${key(videoId)}").set(fields, SetOptions.merge()) }
+    }
+
+    /** Riwayat pencarian ke Firestore (users/{uid}/searches/{term}) bila login. */
+    fun rememberSearch(text: String) {
+        val uid = me?.uid ?: return
+        val term = text.trim()
+        if (!enabled || term.length < 2) return
+        runCatching {
+            db.document("users/$uid/searches/${key(term)}").set(
+                mapOf("text" to term, "ts" to System.currentTimeMillis()), SetOptions.merge(),
+            )
+        }
+    }
 
     fun record(v: Video) {
         if (!Prefs.history || v.url.isEmpty()) return

@@ -53,6 +53,7 @@ class App : Application() {
         // Aktifkan mesin jaringan Cronet (HTTP/3) milik Google Play Services
         runCatching { com.google.android.gms.net.CronetProviderInstaller.installProvider(this) }
         Region.init(this)
+        Taste.init(this)
         NewPipe.init(Http, Localization(Region.language, Region.country), ContentCountry(Region.country))
         Prefs.init(this)
         Cloud.init(this)

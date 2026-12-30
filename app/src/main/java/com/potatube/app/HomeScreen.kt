@@ -140,6 +140,9 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
 
     var pulling by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf(0) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var reachedEnd by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("search", Context.MODE_PRIVATE) }
@@ -157,6 +160,9 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
         if (term.isEmpty()) return
         history = (listOf(term) + history.filterNot { it.equals(term, true) }).take(10)
         prefs.edit().putString("history", history.joinToString("\n")).apply()
+        // Sinyal minat: pencarian disimpan ke profil lokal + Firestore
+        Taste.rememberSearch(term)
+        Cloud.rememberSearch(term)
         text = term
         query = term
         searching = false
@@ -172,12 +178,33 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
     BackHandler(searching) { searching = false; text = query }
     LaunchedEffect(videos, error) { if (videos != null || error != null) pulling = false }
 
+    // Infinite scroll: saat mendekati akhir daftar, ambil halaman kandidat berikutnya (query rotation)
+    val nearEnd by remember { derivedStateOf { val n = videos?.size ?: 0; n > 0 && list.layoutInfo.visibleItemsInfo.any { it.index >= list.layoutInfo.totalItemsCount - 6 } } }
+    LaunchedEffect(nearEnd, page) {
+        if (nearEnd && !loadingMore && !reachedEnd && query.isEmpty() && videos != null) {
+            loadingMore = true
+            try {
+                val subs = Cloud.library["subs"].orEmpty().map { it.url }
+                val more = Yt.moreFeed(subs, Cloud.liked, page + 1).filter { m -> videos.none { Cloud.key(it.url) == Cloud.key(m.url) } }
+                if (more.isEmpty()) reachedEnd = true else { page++; feedCache[key] = videos + more; keep("videos", videos + more) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                reachedEnd = true
+            } finally {
+                loadingMore = false
+            }
+        }
+    }
+
     LaunchedEffect(key, attempt) {
         if (feedCache[key] != null || (query.isEmpty() && kept != null)) return@LaunchedEffect
         error = null
         try {
             val result = if (query.isEmpty()) Yt.feed(subs, liked) else Yt.search(query)
             feedCache[key] = result
+            page = 0
+            reachedEnd = false
             if (query.isEmpty()) keep("videos", result)
         } catch (e: CancellationException) {
             throw e

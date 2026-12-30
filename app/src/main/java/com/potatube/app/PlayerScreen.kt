@@ -105,6 +105,8 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var scrub by remember { mutableStateOf<Float?>(null) }
+    // Sinyal minat video ini sudah dicatat (retensi >=70%)
+    var tasted by remember(url) { mutableStateOf(false) }
 
     // 0 = layar penuh, 1 = sudah jadi pratinjau di kanan bawah
     // Dibuka dari pratinjau: putar balik animasi mengecil
@@ -145,7 +147,20 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
             position = player.currentPosition
             duration = player.duration.coerceAtLeast(0L)
             view.keepScreenOn = player.isPlaying
+            // Retensi video panjang: >=70% durasi ditonton = sinyal minat (sekali per video)
+            if (duration > 0 && position * 100 / duration >= 70 && !tasted) {
+                tasted = true
+                info?.let { Taste.watched(Video(url, it.name, it.uploaderName.orEmpty(), it.uploaderUrl.orEmpty()), 70, short = false, looped = false) }
+            }
             delay(250)
+        }
+    }
+    // Saat video ditutup: <10% ditonton = skip cepat (penalti), kecuali sudah dicatat sebagai minat
+    DisposableEffect(url) {
+        onDispose {
+            if (!tasted && duration > 0 && position * 100 / duration < 10 && position > 1000) {
+                info?.let { Taste.watched(Video(url, it.name, it.uploaderName.orEmpty(), it.uploaderUrl.orEmpty()), 5, short = false, looped = false) }
+            }
         }
     }
     LaunchedEffect(controls, playing, menu, scrub) {
@@ -424,7 +439,7 @@ private fun WatchInfo(info: StreamInfo, video: Video, channel: Video, onComments
                 if (!disliked && liked) Cloud.toggle("likes", video)
                 dislike(!disliked)
             }
-            Act(Icons.Rounded.Share, "Bagikan") { share(ctx, video.url) }
+            Act(Icons.Rounded.Share, "Bagikan") { Cloud.shared(video); share(ctx, video.url) }
             Box {
                 Act(Icons.Rounded.MoreVert, "Lainnya") { more = true }
                 DropdownMenu(more, { more = false }) {
