@@ -16,9 +16,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -39,6 +44,7 @@ data class Friend(val id: String, val uid: String, val name: String, val ok: Boo
 
 private const val MAX_VIDEO = 5 * 1024 * 1024
 private const val PART = 900_000
+private const val WEB_CLIENT_ID = "466409459956-vjjbol6v0g6so58uk26tt8qah5gml4rf.apps.googleusercontent.com"
 
 object Cloud {
     /** false bila app dibuild tanpa google-services.json. */
@@ -106,9 +112,15 @@ object Cloud {
         activate(free)
     }
 
+    // Akun Google: username diambil dari cache yang diisi loginGoogle(); akun lama: dari email buatan
+    private fun username(user: FirebaseUser): String? =
+        if (user.providerData.any { it.providerId == GoogleAuthProvider.PROVIDER_ID }) {
+            store().getString("name_${user.uid}", null)
+        } else user.email.orEmpty().substringBefore('@')
+
     private fun show(user: FirebaseUser?) {
         if (user != null && user.uid == me?.uid && listeners.isNotEmpty()) return
-        me = user?.let { Me(it.uid, it.email.orEmpty().substringBefore('@')) }
+        me = user?.let { u -> username(u)?.let { Me(u.uid, it) } }
         listeners.forEach { it.remove() }
         listeners = emptyList()
         library.clear()
@@ -239,8 +251,53 @@ object Cloud {
         auth.signInWithEmailAndPassword(email(name), pass).await()
     }
 
+    // activity wajib Context milik Activity, karena dialog pilih akun ditampilkan di atasnya
+    suspend fun loginGoogle(activity: Context) {
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID).build())
+            .build()
+        val credential = CredentialManager.create(activity).getCredential(activity, request).credential
+        val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+        // Dikunci ke slot saat ini, kalau-kalau akun diganti di tengah proses
+        val current = auth
+        val store0 = db
+        withContext(NonCancellable) {
+            val user = current.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await().user!!
+            val key = "name_${user.uid}"
+            if (store().getString(key, null) == null) {
+                try {
+                    store().edit().putString(key, claimName(store0, user)).apply()
+                } catch (e: Exception) {
+                    current.signOut()
+                    throw e
+                }
+            }
+            if (current === auth) show(user)
+        }
+    }
+
+    // Username unik untuk akun Google; disimpan di users/{uid}/account/me agar sama di perangkat lain
+    private suspend fun claimName(fs: FirebaseFirestore, user: FirebaseUser): String {
+        val mine = fs.document("users/${user.uid}/account/me")
+        mine.get().await().getString("name")?.let { return it }
+        val base = user.email.orEmpty().substringBefore('@').lowercase()
+            .filter { it in 'a'..'z' || it in '0'..'9' || it == '_' }.take(17).padEnd(3, '_')
+        for (name in sequenceOf(base) + (2..999).asSequence().map { "$base$it" }) {
+            val doc = fs.document("usernames/$name")
+            val owner = doc.get().await().getString("uid")
+            if (owner != null && owner != user.uid) continue
+            if (owner == null) doc.set(mapOf("uid" to user.uid)).await()
+            mine.set(mapOf("name" to name)).await()
+            return name
+        }
+        error("Username penuh")
+    }
+
     // NonCancellable: form daftar hilang begitu akun dibuat, tapi dokumen username tetap harus tersimpan
     suspend fun register(name: String, pass: String) {
+        // Username bisa sudah dipakai akun Google; bila gagal dibaca (rules lama), lanjut seperti biasa
+        val taken = runCatching { db.document("usernames/$name").get().await().exists() }.getOrDefault(false)
+        require(!taken) { "Username sudah dipakai" }
         withContext(NonCancellable) {
             val user = auth.createUserWithEmailAndPassword(email(name), pass).await().user!!
             db.document("usernames/$name").set(mapOf("uid" to user.uid)).await()

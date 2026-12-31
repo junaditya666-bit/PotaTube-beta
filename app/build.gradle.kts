@@ -16,8 +16,8 @@ android {
         applicationId = "com.potatube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 290
-        versionName = "2.9.0.beta"
+        versionCode = 300
+        versionName = "3.0.0.beta"
     }
     // Kunci debug tetap, supaya APK baru bisa menimpa yang lama tanpa uninstall
     signingConfigs {
@@ -88,4 +88,9 @@ dependencies {
         exclude(group = "com.fasterxml.jackson.core", module = "jackson-databind")
     }
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+
+    // Login Google
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }

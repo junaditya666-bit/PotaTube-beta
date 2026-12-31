@@ -146,6 +146,19 @@ private fun LoginCard() {
         }
     }
 
+    fun google() {
+        busy = true
+        scope.launch {
+            try {
+                Cloud.loginGoogle(ctx)
+            } catch (e: Exception) {
+                // Pesan asli ditampilkan: SHA-1 yang belum terdaftar sering muncul sebagai "dibatalkan"
+                toast(ctx, "Login Google gagal: ${e.message}")
+            }
+            busy = false
+        }
+    }
+
     Column(
         Modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.surface).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -168,7 +181,7 @@ private fun LoginCard() {
             Glass({ if (reg && pass != pass2) toast(ctx, "Password tidak sama") else submit(reg) }, active = true) {
                 Text(if (reg) "Daftar" else "Masuk")
             }
-            if (reg) Glass({ toast(ctx, "Login Google hadir di versi berikutnya") }) { Text("Login dengan Google") }
+            Glass({ google() }) { Text("Login dengan Google") }
             Text(
                 if (reg) "Sudah punya akun? Masuk di sini." else "Tidak punya akun? Daftar disini.",
                 Modifier.clickable { reg = !reg }.padding(8.dp), color = Color(0xFF1A73E8),
