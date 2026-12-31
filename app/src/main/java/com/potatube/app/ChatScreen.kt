@@ -1,12 +1,8 @@
 package com.potatube.app
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.TransformOrigin
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.activity.compose.BackHandler
@@ -73,8 +69,6 @@ fun ChatList(path: String, onOpen: (String) -> Unit, modifier: Modifier) {
     val context = LocalContext.current
     var last by remember(path) { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { Sfx.load(context) }
-    val scope = rememberCoroutineScope()
-    val drop = remember { Animatable(1f) } // 0..1: tetesan membelah dua
     var before by remember(path) { mutableStateOf<Set<String>?>(null) } // id pesan sebelum mengirim
     LaunchedEffect(messages.firstOrNull()?.id) {
         val top = messages.firstOrNull() ?: return@LaunchedEffect
@@ -97,7 +91,6 @@ fun ChatList(path: String, onOpen: (String) -> Unit, modifier: Modifier) {
                 val pop = remember(m.id) { Animatable(if (fresh) 0f else 1f) }
                 LaunchedEffect(m.id) {
                     if (pop.value < 1f) {
-                        delay(220)
                         pop.animateTo(1f, spring(0.55f, 260f))
                         before = null
                     }
@@ -132,16 +125,13 @@ fun ChatList(path: String, onOpen: (String) -> Unit, modifier: Modifier) {
         }
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             OutlinedTextField(text, { text = it.take(500) }, Modifier.weight(1f), placeholder = { Text("Tulis pesan") }, shape = SubShape, maxLines = 4)
-            Box(Modifier.splitDrop(colors.primary) { drop.value }) {
-                LiquidIconButton({
-                    if (text.isNotBlank()) {
-                        before = messages.map { it.id }.toSet()
-                        Cloud.send(path, text.trim())
-                        text = ""
-                        scope.launch { drop.snapTo(0f); drop.animateTo(1f, tween(650, easing = LinearEasing)) }
-                    }
-                }) { Icon(Icons.AutoMirrored.Rounded.Send, "Kirim") }
-            }
+            LiquidIconButton({
+                if (text.isNotBlank()) {
+                    before = messages.map { it.id }.toSet()
+                    Cloud.send(path, text.trim())
+                    text = ""
+                }
+            }) { Icon(Icons.AutoMirrored.Rounded.Send, "Kirim") }
         }
     }
 }
@@ -334,43 +324,4 @@ fun Modifier.morphTo(background: Color, p: () -> Float, target: DrawScope.() -> 
         this@drawWithContent.drawContent()
     }
     if (t > 0f) drawRoundRect(Color.Gray.copy(alpha = 0.6f * t), r.topLeft, r.size, corner, Stroke(1.5.dp.toPx()))
-}
-
-/** Tetesan air di tombol kirim yang membelah dua; satu tetes naik menjadi pesan. */
-private fun Modifier.splitDrop(color: Color, progress: () -> Float) = drawWithContent {
-    drawContent()
-    val p = progress()
-    if (p <= 0f || p >= 1f) return@drawWithContent
-    val r = size.minDimension / 2
-    val move = 1f - (1f - p) * (1f - p)
-    val a = center
-    val b = a + Offset(-28.dp.toPx() * move, -96.dp.toPx() * move)
-    val ra = r * (1f - 0.25f * p)
-    val rb = r * (0.8f - 0.2f * p)
-    val fade = ((1f - p) / 0.35f).coerceAtMost(1f)
-    var water = Path.combine(PathOperation.Union, Path().apply { addOval(Rect(a, ra)) }, Path().apply { addOval(Rect(b, rb)) })
-    // Leher air yang menipis lalu putus
-    val d = (b - a).getDistance()
-    val neck = 1f - d / (r * 3.2f)
-    if (neck > 0f && d > 1f) {
-        val n = Offset(-(b.y - a.y) / d, (b.x - a.x) / d)
-        val mid = (a + b) / 2f
-        val w = n * (rb * neck * 0.7f)
-        val a1 = a + n * ra
-        val a2 = a - n * ra
-        val b1 = b + n * rb
-        val b2 = b - n * rb
-        val link = Path().apply {
-            moveTo(a1.x, a1.y)
-            quadraticTo(mid.x + w.x, mid.y + w.y, b1.x, b1.y)
-            lineTo(b2.x, b2.y)
-            quadraticTo(mid.x - w.x, mid.y - w.y, a2.x, a2.y)
-            close()
-        }
-        water = Path.combine(PathOperation.Union, water, link)
-    }
-    drawPath(water, color.copy(alpha = 0.5f * fade))
-    drawPath(water, Color.White.copy(alpha = 0.8f * fade), style = Stroke(1.5.dp.toPx()))
-    drawCircle(Color.White.copy(alpha = 0.7f * fade), ra * 0.16f, a - Offset(ra, ra) * 0.38f)
-    drawCircle(Color.White.copy(alpha = 0.7f * fade), rb * 0.18f, b - Offset(rb, rb) * 0.38f)
 }
