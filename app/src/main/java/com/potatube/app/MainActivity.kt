@@ -85,10 +85,13 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             PotaTheme {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    var splash by rememberSaveable { mutableStateOf(true) }
-                    Root(this@MainActivity)
-                    if (splash) Splash { splash = false }
+                // Warna latar pilihan pengguna (Pengaturan > Tampilan)
+                MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(background = wallColor())) {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        var splash by rememberSaveable { mutableStateOf(true) }
+                        Root(this@MainActivity)
+                        if (splash) Splash { splash = false }
+                    }
                 }
             }
         }
@@ -198,8 +201,10 @@ fun Root(act: MainActivity) {
                     drawLayer(backdrop)
                 }
                 .background(MaterialTheme.colorScheme.background)
-                .glow(),
+                // Pendar hanya untuk latar bawaan; warna/media pilihan tampil bersih
+                .then(if (Prefs.wallColor == 0 && Prefs.wallFile.isEmpty()) Modifier.glow() else Modifier),
         ) {
+            Wallpaper(active = !showPlayer && !chat && channelPage == null && tab != 1)
             // Beranda tetap hidup (hanya disembunyikan) agar kapsul navbar tidak tersendat saat kembali
             val home by animateFloatAsState(if (tab == 0) 1f else 0f, tween(280), label = "home")
             Box(

@@ -7,6 +7,7 @@ import android.view.LayoutInflater
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -15,6 +16,7 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +45,11 @@ object Prefs {
     var pip by mutableStateOf(true)
     var history by mutableStateOf(true)
     var quality by mutableIntStateOf(0)
+    // Tampilan
+    var wallColor by mutableIntStateOf(0)
+    var wallFile by mutableStateOf("")
+    var wallVideo by mutableStateOf(false)
+    var wallBlur by mutableFloatStateOf(0f)
 
     fun init(ctx: Context) {
         store = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -50,10 +57,16 @@ object Prefs {
         pip = store.getBoolean("pip", true)
         history = store.getBoolean("history", true)
         quality = store.getInt("quality", 0)
+        wallColor = store.getInt("wallColor", 0)
+        wallFile = store.getString("wallFile", "").orEmpty()
+        wallVideo = store.getBoolean("wallVideo", false)
+        wallBlur = store.getFloat("wallBlur", 0f)
     }
 
     fun save() = store.edit().putBoolean("background", background).putBoolean("pip", pip)
-        .putBoolean("history", history).putInt("quality", quality).apply()
+        .putBoolean("history", history).putInt("quality", quality)
+        .putInt("wallColor", wallColor).putString("wallFile", wallFile)
+        .putBoolean("wallVideo", wallVideo).putFloat("wallBlur", wallBlur).apply()
 }
 
 @Composable
@@ -221,23 +234,41 @@ fun FriendRow(f: Friend) {
 @Composable
 fun SettingsCard() {
     val ctx = LocalContext.current
+    var group by rememberSaveable { mutableStateOf("") }
     Column(
-        Modifier.fillMaxWidth().clip(CardShape).background(MaterialTheme.colorScheme.surface).padding(20.dp),
+        Modifier.fillMaxWidth().clip(CardShape)
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = if (Prefs.wallFile.isEmpty()) 1f else 0.8f))
+            .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Pengaturan", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Option("Putar di latar belakang", Prefs.background) { Prefs.background = it }
-        Option("Picture-in-Picture otomatis", Prefs.pip) { Prefs.pip = it; (ctx as? MainActivity)?.refreshPip() }
-        Option("Simpan riwayat tonton", Prefs.history) { Prefs.history = it }
-        Text("Kualitas video default")
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0, 360, 480, 720, 1080).forEach {
-                Glass({ Prefs.quality = it; Prefs.save() }, active = Prefs.quality == it) { Text(if (it == 0) "Auto" else "${it}p") }
+        SettingsGroup("Pemutaran", group == "play", { group = if (group == "play") "" else "play" }) {
+            Option("Putar di latar belakang", Prefs.background) { Prefs.background = it }
+            Option("Picture-in-Picture otomatis", Prefs.pip) { Prefs.pip = it; (ctx as? MainActivity)?.refreshPip() }
+            Option("Simpan riwayat tonton", Prefs.history) { Prefs.history = it }
+            Text("Kualitas video default")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 360, 480, 720, 1080).forEach {
+                    Glass({ Prefs.quality = it; Prefs.save() }, active = Prefs.quality == it) { Text(if (it == 0) "Auto" else "${it}p") }
+                }
+            }
+            if (Cloud.me != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Glass({ Cloud.clearHistory(); toast(ctx, "Riwayat dihapus") }) { Text("Hapus riwayat") }
             }
         }
-        if (Cloud.me != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Glass({ Cloud.clearHistory(); toast(ctx, "Riwayat dihapus") }) { Text("Hapus riwayat") }
-        }
+        SettingsGroup("Tampilan", group == "look", { group = if (group == "look") "" else "look" }) { AppearanceOptions() }
+    }
+}
+
+/** Tombol grup yang membuka/menutup isinya, seperti folder di DynaLock. */
+@Composable
+private fun SettingsGroup(title: String, open: Boolean, toggle: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    Glass(toggle, Modifier.fillMaxWidth(), active = open) {
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        Text(if (open) "▾" else "▸")
+    }
+    AnimatedVisibility(open) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }
 
