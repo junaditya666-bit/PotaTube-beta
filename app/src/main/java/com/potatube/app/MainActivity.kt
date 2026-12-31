@@ -151,6 +151,7 @@ fun Root(act: MainActivity) {
     val morph = remember { Animatable(if (chat) 1f else 0f) }
     LaunchedEffect(chat) { morph.animateTo(if (chat) 1f else 0f, tween(480, easing = FastOutSlowInEasing)) }
     val chatShown by remember { derivedStateOf { chat || morph.value > 0f } }
+    val swiping by remember { derivedStateOf { miniDrag != null } }
     SideEffect { chatOpen = chatShown }
     LaunchedEffect(goShorts) { if (goShorts) { tab = 1; goShorts = false } }
     Notifier()
@@ -223,7 +224,8 @@ fun Root(act: MainActivity) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (tab != 1 && !showPlayer && Playback.url != null) {
+            // Pratinjau tetap terpasang selama digeser ke atas, agar gesturnya tidak putus
+            if (tab != 1 && (!showPlayer || swiping) && Playback.url != null) {
                 val expand = { expandFromMini = true; showPlayer = true }
                 if (Playback.audioOnly) MusicBar(player, backdrop, expand)
                 else MiniPlayer(player, Modifier.align(Alignment.End).padding(end = 12.dp), expand)

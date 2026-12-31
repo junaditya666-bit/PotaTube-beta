@@ -75,9 +75,13 @@ import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.takeWhile
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 var expandFromMini = false
+
+/** Geseran jari pada pratinjau: 1 = masih pratinjau, 0 = layar penuh; null = tidak sedang digeser. */
+var miniDrag by mutableStateOf<Float?>(null)
 
 @Composable
 fun VideoSurface(player: Player) {
@@ -110,7 +114,6 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
     // Dibuka dari pratinjau: putar balik animasi mengecil
     val fromMini = remember { expandFromMini.also { expandFromMini = false } }
     val pull = remember { Animatable(if (fromMini) 1f else 0f) }
-    LaunchedEffect(Unit) { if (fromMini) pull.animateTo(0f, tween(480, easing = FastOutSlowInEasing)) }
     val backdrop = rememberBackdrop()
     val scope = rememberCoroutineScope()
     var root by remember { mutableStateOf(IntSize.Zero) }
@@ -137,6 +140,13 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
             pull.animateTo(1f, tween(480, easing = FastOutSlowInEasing))
             onClose()
         }
+    }
+    // Dari pratinjau: ikuti jari selama digeser, lalu tuntaskan; geseran terlalu pendek kembali jadi pratinjau
+    LaunchedEffect(Unit) {
+        if (!fromMini) return@LaunchedEffect
+        val swiped = miniDrag != null
+        snapshotFlow { miniDrag }.takeWhile { it != null }.collect { pull.snapTo(it!!) }
+        if (swiped && pull.value > 0.75f) minimize() else pull.animateTo(0f, tween(480, easing = FastOutSlowInEasing))
     }
 
     LaunchedEffect(Unit) {
@@ -363,7 +373,29 @@ fun MiniPlayer(player: ExoPlayer, modifier: Modifier = Modifier, onExpand: () ->
             delay(300)
         }
     }
-    Box(modifier.size(miniW.dp, (miniW * 9f / 16f).dp).glassShadow(12.dp).clip(RoundedCornerShape(12.dp)).glassSheen(12.dp, 0f).background(Color.Black)) {
+    val screen = LocalConfiguration.current.smallestScreenWidthDp // sisi pendek: jarak geser tetap wajar saat lanskap
+    // Pratinjau dilepas dari layar di tengah geseran (mis. pindah tab): akhiri geseran
+    DisposableEffect(Unit) { onDispose { miniDrag = null } }
+    Box(
+        modifier
+            // Tetap terpasang tapi tak terlihat selama digeser: pemutar penuh yang menggambar videonya
+            .graphicsLayer { alpha = if (miniDrag == null) 1f else 0f }
+            .size(miniW.dp, (miniW * 9f / 16f).dp).glassShadow(12.dp).clip(RoundedCornerShape(12.dp)).glassSheen(12.dp, 0f).background(Color.Black)
+            // Geser ke atas: membesar mengikuti jari ke layar nonton, kebalikan tarik-ke-bawah
+            .pointerInput(screen) {
+                val travel = screen.dp.toPx() * 9f / 16f * 2.2f // jarak yang sama dengan tarik-ke-bawah
+                detectVerticalDragGestures(
+                    onDragEnd = { miniDrag = null },
+                    onDragCancel = { miniDrag = null },
+                ) { change, dy ->
+                    val from = miniDrag
+                    if (from == null && dy >= 0f) return@detectVerticalDragGestures
+                    change.consume()
+                    miniDrag = ((from ?: 1f) + dy / travel).coerceIn(0f, 1f)
+                    if (from == null) onExpand()
+                }
+            },
+    ) {
         val backdrop = rememberBackdrop()
         Box(Modifier.matchParentSize().backdropSource(backdrop)) { VideoSurface(player) }
         val max = LocalConfiguration.current.screenWidthDp - 24f
