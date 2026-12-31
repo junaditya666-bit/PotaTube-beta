@@ -1,5 +1,10 @@
 package com.potatube.app
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.CompletableDeferred
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -146,11 +151,21 @@ private fun LoginCard() {
         }
     }
 
+    var waiting by remember { mutableStateOf<CompletableDeferred<Intent?>?>(null) }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        waiting?.complete(it.data)
+    }
+
     fun google() {
         busy = true
         scope.launch {
             try {
-                Cloud.loginGoogle(ctx)
+                Cloud.loginGoogle(ctx) { sender ->
+                    val answer = CompletableDeferred<Intent?>()
+                    waiting = answer
+                    consent.launch(IntentSenderRequest.Builder(sender).build())
+                    answer.await()
+                }
             } catch (e: Exception) {
                 // Pesan asli ditampilkan: SHA-1 yang belum terdaftar sering muncul sebagai "dibatalkan"
                 toast(ctx, "Login Google gagal: ${e.message}")
