@@ -2,7 +2,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function myName(name) { return request.auth.token.email == name + '@potatube.app'; }
+    // Username hanya milik pemiliknya; akun lama tanpa dokumen username dikenali lewat email buatan
+    function myName(name) {
+      let path = /databases/$(database)/documents/usernames/$(name);
+      return exists(path) ? get(path).data.uid == request.auth.uid
+        : request.auth.token.email == name + '@potatube.app';
+    }
     function validMsg() {
       return request.resource.data.uid == request.auth.uid
         && myName(request.resource.data.name)
@@ -10,8 +15,10 @@ service cloud.firestore {
         && request.resource.data.text.size() <= 500;
     }
     match /usernames/{name} {
-      allow get: if signedIn();
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid && myName(name);
+      allow get: if true;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && (request.auth.token.email == name + '@potatube.app'
+          || (request.auth.token.firebase.sign_in_provider == 'google.com' && name.matches('[a-z0-9_]{3,20}')));
     }
     match /users/{uid}/{kind}/{id} {
       allow read, write: if signedIn() && request.auth.uid == uid;
