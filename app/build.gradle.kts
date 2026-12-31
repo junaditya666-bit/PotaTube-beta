@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -8,6 +10,16 @@ plugins {
 
 // Firebase hanya aktif bila google-services.json ada; tanpanya app tetap bisa dibuild.
 if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
+
+// Login Google butuh SHA-1 kunci APK didaftarkan di Firebase; ditampilkan di log dan Summary GitHub Actions
+runCatching {
+    val keys = KeyStore.getInstance("pkcs12")
+    file("debug.p12").inputStream().use { keys.load(it, "android".toCharArray()) }
+    val sha1 = MessageDigest.getInstance("SHA-1").digest(keys.getCertificate("potatube").encoded)
+        .joinToString(":") { "%02X".format(it) }
+    println("SHA-1 untuk Firebase: $sha1")
+    System.getenv("GITHUB_STEP_SUMMARY")?.let { File(it).appendText("SHA-1 untuk Firebase: `$sha1`\n") }
+}
 
 android {
     namespace = "com.potatube.app"
