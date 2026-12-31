@@ -154,6 +154,8 @@ object Yt {
 
     /** Terutama video viral acak dari negara pengguna, diselingi yang serupa riwayat; langganan hanya sedikit. */
     suspend fun feed(subs: List<String>, liked: List<Video>): List<Video> {
+        // Akun YouTube terhubung: FYP asli; algoritma app di bawah hanya cadangan
+        if (YtAccount.on) runCatching { YtAccount.home() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         val watched = Region.watched()
         val mine = gather(subs.shuffled().take(1)) { channel(it).take(2) }.shuffled().take(1)
         val seeds = (watched.take(6) + liked.shuffled().take(3)).distinctBy { it.url }.shuffled().take(4)
@@ -165,6 +167,7 @@ object Yt {
     }
 
     suspend fun shorts(subs: List<String>, liked: List<Video>): List<Video> {
+        if (YtAccount.on) runCatching { YtAccount.shorts() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         val mine = gather(subs.shuffled().take(1)) { channel(it, ChannelTabs.SHORTS).take(1) }
         val seeds = (Region.watched().take(4) + liked.shuffled().take(3)).distinctBy { it.url }.shuffled().take(3)
         val topics = if (Region.country == "ID") listOf("lucu", "viral", "fyp", "game", "kuliner", "kucing", "musik", "olahraga", "komedi", "horor")

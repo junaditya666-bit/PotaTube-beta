@@ -40,7 +40,11 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
@@ -76,6 +80,9 @@ object Cloud {
     private var context: Context? = null
     private var slot = "[DEFAULT]"
     private var watcher: FirebaseAuth.AuthStateListener? = null
+    private val scope = MainScope()
+    // Daftar yang diambil dari YouTube bila akun Google sudah terhubung
+    private val fromYoutube = setOf("subs", "likes", "later", "history")
 
     // Tiap akun punya instance Firebase sendiri, jadi sesinya tersimpan tanpa menyimpan password
     private fun app(name: String): FirebaseApp = FirebaseApp.getApps(context!!).firstOrNull { it.name == name }
@@ -85,6 +92,7 @@ object Cloud {
     val db get() = FirebaseFirestore.getInstance(app(slot))
 
     fun init(ctx: Context) {
+        YtAccount.init(ctx)
         enabled = FirebaseApp.getApps(ctx).isNotEmpty()
         if (!enabled) return
         context = ctx.applicationContext
@@ -131,6 +139,9 @@ object Cloud {
     private fun show(user: FirebaseUser?) {
         if (user != null && user.uid == me?.uid && listeners.isNotEmpty()) return
         me = user?.let { u -> username(u)?.let { Me(u.uid, it) } }
+        // YouTube asli hanya untuk akun Google
+        val google = user?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
+        YtAccount.use(me?.uid?.takeIf { google })
         listeners.forEach { it.remove() }
         listeners = emptyList()
         library.clear()
@@ -144,13 +155,42 @@ object Cloud {
             val all = db.collection("users/$uid/$kind")
             val query: Query = if (kind == "history") all.orderBy("ts", Query.Direction.DESCENDING).limit(100) else all
             query.addSnapshotListener { snap, _ ->
-                if (snap != null) library[kind] = snap.documents.map { it.video() }
+                if (snap != null && !(YtAccount.on && kind in fromYoutube)) library[kind] = snap.documents.map { it.video() }
             }
         } + db.collection("friends").whereArrayContains("members", uid).addSnapshotListener { snap, _ ->
             if (snap != null) friends = snap.documents.map { d ->
                 val incoming = d.getString("from") != uid
                 val other = (d.get("members") as? List<*>)?.firstOrNull { it != uid } as? String ?: ""
                 Friend(d.id, other, d.getString(if (incoming) "fromName" else "toName").orEmpty(), d.getBoolean("ok") == true, incoming)
+            }
+        }
+        if (YtAccount.on) scope.launch { syncYoutube() }
+    }
+
+    /** Sambungkan (cookie) atau putuskan (null) akun YouTube, lalu muat ulang semua daftar. */
+    fun youtube(cookie: String?) {
+        if (cookie != null) YtAccount.connect(cookie) else YtAccount.disconnect()
+        listeners.forEach { it.remove() }
+        listeners = emptyList()
+        show(auth.currentUser)
+        shortsCache.clear()
+        refreshFeed()
+    }
+
+    /** Langganan, disukai, tonton nanti, dan riwayat asli dari YouTube. */
+    suspend fun syncYoutube(): Unit = coroutineScope {
+        val uid = me?.uid
+        if (uid == null || !YtAccount.on) return@coroutineScope
+        YtAccount.problem = null
+        fun report(e: Throwable) {
+            if (e !is CancellationException) YtAccount.problem = e.message
+        }
+        launch { runCatching { YtAccount.account() }.onFailure(::report) }
+        fromYoutube.forEach { kind ->
+            launch {
+                runCatching { YtAccount.list(kind) }
+                    .onSuccess { if (me?.uid == uid && YtAccount.on) library[kind] = it }
+                    .onFailure(::report)
             }
         }
     }
@@ -170,9 +210,23 @@ object Cloud {
     fun toggle(kind: String, v: Video) {
         val uid = me?.uid ?: return
         if (v.url.isEmpty()) return
+        if (YtAccount.on && kind in fromYoutube) return toggleYoutube(kind, v)
         val doc = db.document("users/$uid/$kind/${key(v.url)}")
         if (has(kind, v.url)) doc.delete()
         else doc.set(data(v))
+    }
+
+    // Ubah di akun YouTube asli: tampilan diubah dulu, dikembalikan bila gagal
+    private fun toggleYoutube(kind: String, v: Video) {
+        val add = !has(kind, v.url)
+        val before = library[kind].orEmpty()
+        library[kind] = if (add) listOf(v) + before else before.filterNot { key(it.url) == key(v.url) }
+        scope.launch {
+            runCatching { YtAccount.change(kind, v.url, add) }.onFailure {
+                library[kind] = before
+                toast(context!!, "YouTube: ${it.message}")
+            }
+        }
     }
 
     private fun data(v: Video) =
@@ -183,12 +237,17 @@ object Cloud {
         Region.remember(v)
         val uid = me?.uid ?: return
         db.document("users/$uid/history/${key(v.url)}").set(data(v) + ("ts" to System.currentTimeMillis()))
+        if (!YtAccount.on) return
+        library["history"] = listOf(v) + library["history"].orEmpty().filterNot { key(it.url) == key(v.url) }
+        scope.launch { runCatching { YtAccount.watched(v.url) } }
     }
 
     fun clearHistory() {
         Region.forget()
         val uid = me?.uid ?: return
-        library["history"].orEmpty().forEach { db.document("users/$uid/history/${key(it.url)}").delete() }
+        // Hanya riwayat di app; riwayat YouTube tidak disentuh
+        if (YtAccount.on) toast(context!!, "Riwayat YouTube tidak ikut dihapus")
+        db.collection("users/$uid/history").get().addOnSuccessListener { snap -> snap.documents.forEach { it.reference.delete() } }
     }
 
     fun addFriend(other: String, name: String) {
@@ -359,6 +418,7 @@ object Cloud {
     }
 
     fun logout() {
+        YtAccount.disconnect()
         auth.signOut()
         show(null)
         save(accounts.filterNot { it.first == slot })

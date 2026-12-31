@@ -39,6 +39,9 @@ fun UserScreen(open: (String) -> Unit) {
     val ctx = LocalContext.current
     var section by rememberSaveable { mutableStateOf("") }
     BackHandler(section.isNotEmpty()) { section = "" }
+    var login by remember { mutableStateOf(false) }
+    // Segarkan data YouTube tiap tab ini dibuka
+    LaunchedEffect(me?.uid, YtAccount.on) { Cloud.syncYoutube() }
     val names = mapOf(
         "history" to "Histori", "likes" to "Disukai", "later" to "Tonton nanti", "saved" to "Disimpan",
         "subs" to "Langganan", "friends" to "Teman", "settings" to "Pengaturan",
@@ -57,6 +60,7 @@ fun UserScreen(open: (String) -> Unit) {
                 item { LoginCard() }
             } else if (section.isEmpty()) {
                 item { ProfileHeader(me.uid, me.name, true) }
+                if (YtAccount.available) item { YoutubeCard { login = true } }
                 item { Shelf("Histori  ›", Cloud.library["history"].orEmpty().take(15), { section = "history" }) { open(it.url) } }
                 item {
                     val collections = listOf("likes", "later", "saved").map { id ->
@@ -87,6 +91,7 @@ fun UserScreen(open: (String) -> Unit) {
             }
         }
     }
+    if (login) YtLogin { login = false }
 }
 
 @Composable

@@ -128,7 +128,9 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     val subs = Cloud.library["subs"].orEmpty().map { it.url }
     val liked = Cloud.liked
-    val key = "$query|$feedRound|${subs.size}|${liked.isEmpty()}"
+    // Akun YouTube terhubung: FYP tidak bergantung daftar di app, jadi jangan dimuat ulang saat daftar itu tiba
+    val source: Any? = if (YtAccount.on) Cloud.me?.uid else "${subs.size}|${liked.isEmpty()}"
+    val key = "$query|$feedRound|$source"
     val videos = kept?.takeIf { query.isEmpty() } ?: feedCache[key]
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -186,7 +188,7 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
         }
     }
 
-    LaunchedEffect(feedRound, subs.size) {
+    LaunchedEffect(feedRound, if (YtAccount.on) Cloud.me?.uid else subs.size) {
         if (kept == null) runCatching { Yt.shorts(subs, liked) }.onSuccess { homeShorts = it; keep("shorts", it) }
     }
 
@@ -218,7 +220,7 @@ fun HomeScreen(onChat: () -> Unit, open: (String) -> Unit) {
             }
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    val heading = if (query.isNotEmpty()) "Hasil pencarian" else if (subs.isEmpty() && liked.isEmpty()) "Populer" else "Untukmu"
+                    val heading = if (query.isNotEmpty()) "Hasil pencarian" else if (!YtAccount.on && subs.isEmpty() && liked.isEmpty()) "Populer" else "Untukmu"
                     Text(heading, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
