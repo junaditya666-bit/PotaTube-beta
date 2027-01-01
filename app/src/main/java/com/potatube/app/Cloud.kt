@@ -1,16 +1,6 @@
 package com.potatube.app
 
 import android.content.Context
-import android.accounts.Account
-import android.content.Intent
-import android.content.IntentSender
-import android.widget.Toast
-import com.google.android.gms.auth.api.identity.AuthorizationRequest
-import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.api.Scope
-import java.net.HttpURLConnection
-import java.net.URL
-import org.json.JSONObject
 import android.graphics.Bitmap
 import android.net.Uri
 import coil3.SingletonImageLoader
@@ -185,12 +175,26 @@ object Cloud {
         fun report(e: Throwable) {
             if (e !is CancellationException) YtAccount.problem = e.message
         }
-        launch { runCatching { YtAccount.account() }.onFailure(::report) }
+        launch { runCatching { YtAccount.account() }.onSuccess { youtubeImages(it) }.onFailure(::report) }
         fromYoutube.forEach { kind ->
             launch {
                 runCatching { YtAccount.list(kind) }
                     .onSuccess { if (me?.uid == uid && YtAccount.on) library[kind] = it }
                     .onFailure(::report)
+            }
+        }
+    }
+
+    // Foto dan sampul channel diambil lewat InnerTube; pilihan pengguna sendiri tidak ditimpa
+    private suspend fun youtubeImages(account: Pair<String?, String?>?) {
+        val (photo, channel) = account ?: return
+        val uid = me?.uid ?: return
+        runCatching {
+            val old = db.document("profiles/$uid").get().await()
+            if (photo != null && old.getBlob("photo") == null) upload(context!!, Uri.parse(photo), true)
+            if (channel != null && old.getBlob("cover") == null && (old.getLong("video") ?: 0L) == 0L) {
+                val banner = Yt.channelInfo("https://www.youtube.com/channel/$channel").banner
+                if (banner != null) upload(context!!, Uri.parse(banner), false)
             }
         }
     }
@@ -226,6 +230,15 @@ object Cloud {
                 library[kind] = before
                 toast(context!!, "YouTube: ${it.message}")
             }
+        }
+    }
+
+    /** "Tidak suka" di akun YouTube; YouTube sendiri melepas status suka. */
+    fun dislike(v: Video, add: Boolean) {
+        if (!YtAccount.on) return
+        if (add) library["likes"] = library["likes"].orEmpty().filterNot { key(it.url) == key(v.url) }
+        scope.launch {
+            runCatching { YtAccount.change("dislikes", v.url, add) }.onFailure { toast(context!!, "YouTube: ${it.message}") }
         }
     }
 
@@ -321,16 +334,12 @@ object Cloud {
     }
 
     // activity wajib Context milik Activity, karena dialog pilih akun ditampilkan di atasnya
-    suspend fun loginGoogle(activity: Context, consent: suspend (IntentSender) -> Intent?) {
+    suspend fun loginGoogle(activity: Context) {
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID).build())
             .build()
         val credential = CredentialManager.create(activity).getCredential(activity, request).credential
-        val google = GoogleIdTokenCredential.createFrom(credential.data)
-        val token = google.idToken
-        // Izin YouTube diminta sebelum masuk Firebase: setelah masuk, layar login sudah hilang. Gagal = tetap login.
-        val yt = runCatching { youtubeImages(activity, google.id, consent) }
-            .onFailure { Toast.makeText(activity, "Foto YouTube gagal: ${it.message}", Toast.LENGTH_LONG).show() }.getOrNull()
+        val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
         // Dikunci ke slot saat ini, kalau-kalau akun diganti di tengah proses
         val current = auth
         val store0 = db
@@ -345,47 +354,7 @@ object Cloud {
                     throw e
                 }
             }
-            if (current === auth) {
-                show(user)
-                // Foto/sampul pilihan sendiri tidak ditimpa
-                if (yt != null) runCatching {
-                    val (photo, banner) = yt
-                    val old = store0.document("profiles/${user.uid}").get().await()
-                    if (photo != null && old.getBlob("photo") == null) upload(activity, Uri.parse(photo), true)
-                    if (banner != null && old.getBlob("cover") == null && (old.getLong("video") ?: 0L) == 0L) {
-                        upload(activity, Uri.parse(banner), false)
-                    }
-                }.onFailure { Toast.makeText(activity, "Foto YouTube gagal disimpan: ${it.message}", Toast.LENGTH_LONG).show() }
-            }
-        }
-    }
-
-    /** (foto profil, banner) channel YouTube milik akun; null bila izin ditolak atau tak punya channel. */
-    private suspend fun youtubeImages(
-        activity: Context, email: String, consent: suspend (IntentSender) -> Intent?,
-    ): Pair<String?, String?>? {
-        val client = Identity.getAuthorizationClient(activity)
-        var result = client.authorize(
-            AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/youtube.readonly")))
-                .setAccount(Account(email, "com.google"))
-                .build(),
-        ).await()
-        if (result.hasResolution()) {
-            val data = consent(result.pendingIntent!!.intentSender) ?: return null
-            result = client.getAuthorizationResultFromIntent(data)
-        }
-        val token = result.accessToken ?: return null
-        return withContext(Dispatchers.IO) {
-            val http = URL("https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings&mine=true")
-                .openConnection() as HttpURLConnection
-            http.setRequestProperty("Authorization", "Bearer $token")
-            check(http.responseCode == 200) { "YouTube API ${http.responseCode}" }
-            val item = JSONObject(http.inputStream.bufferedReader().use { it.readText() })
-                .optJSONArray("items")?.optJSONObject(0) ?: return@withContext null
-            val photo = item.getJSONObject("snippet").getJSONObject("thumbnails").optJSONObject("high")?.optString("url")
-            val banner = item.optJSONObject("brandingSettings")?.optJSONObject("image")?.optString("bannerExternalUrl")
-            photo to banner?.takeIf { it.isNotEmpty() }?.let { "$it=w1080" }
+            if (current === auth) show(user)
         }
     }
 
