@@ -12,7 +12,6 @@ import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.vector.ImageVector
-import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.util.Locale
 import android.text.Html
 import android.icu.text.CompactDecimalFormat
@@ -76,7 +75,6 @@ import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.takeWhile
-import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 var expandFromMini = false
 
@@ -229,7 +227,7 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
                 Box(Modifier.matchParentSize().backdropSource(backdrop)) {
                 VideoSurface(player)
                 // Mode audio: track video dimatikan, tampilkan poster
-                if (audioOnly) AsyncImage(info?.thumbnails?.best(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                if (audioOnly) AsyncImage(info?.thumbnail, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                 }
                 Box(
                     Modifier.matchParentSize()
@@ -364,11 +362,11 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (info != null) {
-                    val video = Video(url, info.name, info.uploaderName.orEmpty(), info.uploaderUrl.orEmpty(), info.thumbnails.best())
-                    val channel = Video(video.channelUrl, video.channel, video.channel, video.channelUrl, info.uploaderAvatars.best())
+                    val video = Video(url, info.name, info.uploaderName, info.uploaderUrl, info.thumbnail)
+                    val channel = Video(video.channelUrl, video.channel, video.channel, video.channelUrl, info.uploaderAvatar)
                     item { WatchInfo(info, video, channel) { comments = true } }
                     item { Text("Selanjutnya", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
-                    items(info.relatedItems.filterIsInstance<StreamInfoItem>().map { it.video() }) { next ->
+                    items(info.related) { next ->
                         VideoCard(next) { onOpen(next.url) }
                     }
                 }
@@ -457,7 +455,7 @@ private fun WatchInfo(info: StreamInfo, video: Video, channel: Video, onComments
         Column(Modifier.fillMaxWidth().clickable { desc = true }) {
             Text(info.name, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                "${channel.title}  ${short.format(info.viewCount.coerceAtLeast(0))} x ditonton  ${short.format(info.likeCount.coerceAtLeast(0))} suka  ${info.textualUploadDate.orEmpty()}  …selengkapnya",
+                "${channel.title}  ${short.format(info.views)} x ditonton  ${info.likes} suka  ${info.uploaded}  …selengkapnya",
                 fontSize = 12.sp, maxLines = 2,
             )
         }
@@ -469,7 +467,9 @@ private fun WatchInfo(info: StreamInfo, video: Video, channel: Video, onComments
                 signedIn { if (!liked) dislike(false); Cloud.toggle("likes", video) }
             }
             Act(if (disliked) Icons.Rounded.ThumbDown else Icons.Outlined.ThumbDown, "Tidak suka") {
-                if (!disliked && liked) Cloud.toggle("likes", video)
+                // Dengan akun YouTube, "tidak suka" di server sudah sekaligus melepas suka
+                if (!disliked && liked && !YtAccount.on) Cloud.toggle("likes", video)
+                Cloud.dislike(video, !disliked)
                 dislike(!disliked)
             }
             Act(Icons.Rounded.Share, "Bagikan") { share(ctx, video.url) }
