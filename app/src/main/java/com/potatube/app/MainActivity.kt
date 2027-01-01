@@ -233,7 +233,7 @@ fun Root(act: MainActivity) {
             if (tab != 1 && (!showPlayer || swiping) && Playback.url != null) {
                 val expand = { expandFromMini = true; showPlayer = true }
                 if (Playback.audioOnly) MusicBar(player, backdrop, expand)
-                else MiniPlayer(player, Modifier.align(Alignment.End).padding(end = 12.dp), expand)
+                else MiniPlayer(player, Modifier.align(Alignment.End).padding(end = 12.dp).pullDownToStop(player), expand)
             }
             LiquidNav(tab, backdrop) {
                 if (it == 1) player.pause()
