@@ -5,11 +5,11 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -36,7 +36,18 @@ object YtAccount {
     // Penanda halaman Shorts berikutnya
     private var reel: String? = null
 
-    private val version by lazy { runCatching { YoutubeParsingHelper.getClientVersion() }.getOrDefault("2.20261201.00.00") }
+    // Versi client WEB dibaca dari YouTube agar tidak basi; angka tetap hanya cadangan. Dipanggil di thread IO.
+    private val version by lazy {
+        runCatching {
+            val http = URL("$ORIGIN/sw.js").openConnection() as HttpURLConnection
+            http.connectTimeout = 10_000
+            http.readTimeout = 10_000
+            http.setRequestProperty("User-Agent", UA)
+            http.setRequestProperty("Referer", "$ORIGIN/")
+            val script = http.inputStream.bufferedReader().use { it.readText() }
+            Regex("INNERTUBE_CONTEXT_CLIENT_VERSION\":\"([0-9.]+)\"").find(script)!!.groupValues[1]
+        }.getOrDefault("2.20260805.01.00")
+    }
 
     fun init(ctx: Context) {
         store = ctx.getSharedPreferences("youtube", Context.MODE_PRIVATE)
@@ -66,17 +77,18 @@ object YtAccount {
     private fun parse(jar: String): Map<String, String> =
         jar.split(";").filter { '=' in it }.associate { it.substringBefore('=').trim() to it.substringAfter('=').trim() }
 
-    private fun open(url: String, jar: String): HttpURLConnection {
+    private fun open(url: String, jar: String?): HttpURLConnection {
         val http = URL(url).openConnection() as HttpURLConnection
         http.connectTimeout = 20_000
         http.readTimeout = 30_000
-        http.setRequestProperty("Cookie", jar)
         http.setRequestProperty("User-Agent", UA)
         http.setRequestProperty("Origin", ORIGIN)
         http.setRequestProperty("X-Origin", ORIGIN)
-        http.setRequestProperty("X-Goog-AuthUser", "0")
         http.setRequestProperty("X-Youtube-Client-Name", "1")
         http.setRequestProperty("X-Youtube-Client-Version", version)
+        if (jar == null) return http // tamu
+        http.setRequestProperty("Cookie", jar)
+        http.setRequestProperty("X-Goog-AuthUser", "0")
         val cookies = parse(jar)
         val secret = cookies["SAPISID"] ?: cookies["__Secure-3PAPISID"]
         if (secret != null) {
@@ -100,8 +112,22 @@ object YtAccount {
         store?.edit()?.putString("cookie_$user", merged)?.apply()
     }
 
-    private suspend fun post(endpoint: String, body: JSONObject = JSONObject()): JSONObject = withContext(Dispatchers.IO) {
-        val jar = cookie ?: error("YouTube belum terhubung")
+    private suspend fun post(endpoint: String, body: JSONObject = JSONObject()): JSONObject =
+        send(endpoint, body, cookie ?: error("YouTube belum terhubung"))
+
+    /** Data publik (pencarian, channel, video, komentar): pakai akun bila terhubung, jadi tamu bila sesinya bermasalah. */
+    suspend fun data(endpoint: String, body: JSONObject): JSONObject {
+        val jar = cookie ?: return send(endpoint, body, null)
+        return try {
+            send(endpoint, body, jar)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            send(endpoint, body, null)
+        }
+    }
+
+    private suspend fun send(endpoint: String, body: JSONObject, jar: String?): JSONObject = withContext(Dispatchers.IO) {
         val client = JSONObject().put("clientName", "WEB").put("clientVersion", version)
             .put("hl", Region.language).put("gl", Region.country)
         body.put("context", JSONObject().put("client", client))
@@ -110,12 +136,12 @@ object YtAccount {
         http.setRequestProperty("Content-Type", "application/json")
         http.outputStream.use { it.write(body.toString().toByteArray()) }
         val code = http.responseCode
-        check(code != 401 && code != 403) { "Sesi YouTube berakhir, hubungkan ulang" }
+        check(jar == null || code != 401 && code != 403) { "Sesi YouTube berakhir, hubungkan ulang" }
         check(code == 200) { "YouTube menjawab $code" }
-        keep(http.headerFields, jar)
+        if (jar != null) keep(http.headerFields, jar)
         val response = JSONObject(http.inputStream.bufferedReader().use { it.readText() })
         // Cookie mati tetap dijawab 200, tapi sebagai tamu
-        check("\"logged_in\",\"value\":\"0\"" !in response.optJSONObject("responseContext").toString()) {
+        check(jar == null || "\"logged_in\",\"value\":\"0\"" !in response.optJSONObject("responseContext").toString()) {
             "Sesi YouTube berakhir, hubungkan ulang"
         }
         response
@@ -161,25 +187,30 @@ object YtAccount {
         return (shelf + sequence).distinctBy { it.url }
     }
 
-    /** Nama akun YouTube yang terhubung. */
-    suspend fun account() {
-        val user = uid ?: return
-        val header = YtParse.find(post("account/account_menu"), "activeAccountHeaderRenderer")
-        if (uid != user) return
+    /** Simpan nama akun; kembalikan (foto profil, ID channel sendiri) bila ada. */
+    suspend fun account(): Pair<String?, String?>? {
+        val user = uid ?: return null
+        val menu = post("account/account_menu")
+        val header = YtParse.find(menu, "activeAccountHeaderRenderer")
+        if (uid != user) return null
         name = YtParse.text(YtParse.find(header, "accountName"))
         store?.edit()?.putString("name_$user", name)?.apply()
+        // Foto di menu berukuran kecil: minta 320 px
+        val photo = YtParse.image(YtParse.find(header, "accountPhoto"))?.replace(Regex("=s\\d+"), "=s320")
+        return photo to YtParse.ownChannel(menu)
     }
 
     // URL channel bisa berbentuk /@nama; API butuh ID "UC..."
-    private suspend fun channelId(url: String): String =
+    suspend fun channelId(url: String): String =
         Regex("/channel/(UC[\\w-]+)").find(url)?.groupValues?.get(1)
-            ?: YtParse.find(post("navigation/resolve_url", JSONObject().put("url", url)), "browseId") as String
+            ?: YtParse.find(data("navigation/resolve_url", JSONObject().put("url", url)), "browseId") as String
 
     /** Suka, subscribe, atau tonton nanti di akun YouTube asli. */
     suspend fun change(kind: String, url: String, add: Boolean) {
         val id = Cloud.key(url)
         when (kind) {
             "likes" -> post(if (add) "like/like" else "like/removelike", JSONObject().put("target", JSONObject().put("videoId", id)))
+            "dislikes" -> post(if (add) "like/dislike" else "like/removelike", JSONObject().put("target", JSONObject().put("videoId", id)))
             "subs" -> post(
                 if (add) "subscription/subscribe" else "subscription/unsubscribe",
                 JSONObject().put("channelIds", JSONArray().put(channelId(url))),
@@ -194,7 +225,8 @@ object YtAccount {
 
     /** Catat tontonan ke riwayat YouTube, supaya FYP ikut belajar dari tontonan di app ini. */
     suspend fun watched(url: String) {
-        val stats = YtParse.find(post("player", JSONObject().put("videoId", Cloud.key(url))), "videostatsPlaybackUrl")
+        val request = JSONObject().put("videoId", Cloud.key(url)).put("contentCheckOk", true).put("racyCheckOk", true)
+        val stats = YtParse.find(post("player", request), "videostatsPlaybackUrl")
         val base = YtParse.find(stats, "baseUrl") as? String ?: return
         val host = URL(base).host
         if (host != "youtube.com" && !host.endsWith(".youtube.com")) return
