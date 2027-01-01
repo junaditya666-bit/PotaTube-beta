@@ -139,10 +139,14 @@ fun MusicBar(player: ExoPlayer, content: GraphicsLayer, onExpand: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, "Putar atau jeda", tint = Color(0xFF0B2E5C)) }
             IconButton({
-                skipped += url
-                info?.relatedItems?.filterIsInstance<StreamInfoItem>()
-                    ?.firstOrNull { it.url !in skipped && it.duration > 62 }
-                    ?.let { Playback.open(ctx.applicationContext, player, it.url) }
+                if (Playback.loop == 1) {
+                    Playback.next(ctx.applicationContext, player)
+                } else {
+                    skipped += url
+                    info?.relatedItems?.filterIsInstance<StreamInfoItem>()
+                        ?.firstOrNull { it.url !in skipped && it.duration > 62 }
+                        ?.let { Playback.open(ctx.applicationContext, player, it.url) }
+                }
             }) { Icon(Icons.Rounded.FastForward, "Berikutnya", tint = ink) }
         }
     }

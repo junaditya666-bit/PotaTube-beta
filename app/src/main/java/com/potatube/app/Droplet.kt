@@ -35,8 +35,6 @@ object Droplet {
                 float4 c = float4(content.eval(at));
                 c.r = float(content.eval(at - n * (e * 6.0)).r);
                 c.b = float(content.eval(at + n * (e * 6.0)).b);
-                float glow = pow(e, 5.0) * 0.2;
-                c = min(c + float4(glow, glow, glow, glow), float4(1.0));
                 return c * max(e, core);
             }
             """

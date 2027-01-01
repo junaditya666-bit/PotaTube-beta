@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -28,6 +29,7 @@ import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.services.youtube.dashmanifestcreators.YoutubeProgressiveDashManifestCreator
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
 
@@ -118,11 +120,29 @@ object Playback {
     var error by mutableStateOf<String?>(null)
     var audioOnly by mutableStateOf(false)
 
+    /** Mode audio: 0 = loop mati, 1 = ulang satu playlist, 2 = ulang satu lagu. */
+    var loop by mutableStateOf(0)
+
+    /** Playlist yang diputar: koleksi yang dibuka, atau lagu pertama ditambah "Selanjutnya"-nya. */
+    var queue = emptyList<String>()
+
     var auto by mutableStateOf(true)
         private set
     private var lastSwitch = 0L
 
     private var retries = 0
+
+    fun applyLoop(player: ExoPlayer) {
+        player.repeatMode = if (audioOnly && loop == 2) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
+
+    // Lagu berikutnya di playlist; setelah yang terakhir kembali ke awal
+    fun next(ctx: Context, player: ExoPlayer) {
+        val now = url ?: return
+        if (queue.isEmpty()) return
+        val link = queue[(queue.indexOf(now) + 1) % queue.size]
+        if (link == now) player.seekTo(0) else open(ctx, player, link, keep = true)
+    }
 
     // Ambil ulang alamat stream (bisa kedaluwarsa/ditolak) sebelum menyerah
     fun reload(ctx: Context, player: ExoPlayer): Boolean {
@@ -163,20 +183,28 @@ object Playback {
         info?.qualities()?.pick(capFor(ctx, 0))?.let { changeQuality(ctx, player, it, false) }
     }
 
-    fun open(ctx: Context, player: ExoPlayer, link: String) {
+    // keep = pindah lagu otomatis: pemutar tidak dikosongkan agar layanan background tetap hidup
+    fun open(ctx: Context, player: ExoPlayer, link: String, keep: Boolean = false) {
         if (link == url && error == null && (info != null || job?.isActive == true)) return
         job?.cancel()
         retries = 0
+        if (link !in queue) queue = emptyList()
         url = link
         info = null
         quality = null
         error = null
-        player.stop()
-        player.clearMediaItems()
+        if (!keep) {
+            player.stop()
+            player.clearMediaItems()
+        }
         job = scope.launch {
             try {
                 val loaded = Yt.info(link)
                 info = loaded
+                if (queue.isEmpty()) {
+                    val related = loaded.relatedItems.filterIsInstance<StreamInfoItem>().filter { it.duration > 62 }.map { it.url }
+                    queue = (listOf(link) + related).distinct()
+                }
                 Cloud.record(Video(link, loaded.name, loaded.uploaderName.orEmpty(), loaded.uploaderUrl.orEmpty(), loaded.thumbnails.best()))
                 auto = Prefs.quality == 0
                 quality = loaded.qualities().pick(capFor(ctx, Prefs.quality))
@@ -216,5 +244,6 @@ object Playback {
         info = null
         quality = null
         error = null
+        queue = emptyList()
     }
 }

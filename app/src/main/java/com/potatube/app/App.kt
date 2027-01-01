@@ -37,6 +37,8 @@ class App : Application() {
                     override fun onPlaybackStateChanged(state: Int) {
                         if (state == Player.STATE_BUFFERING && !seeking) Playback.adapt(applicationContext, this@apply)
                         if (state == Player.STATE_READY) seeking = false
+                        // Loop satu playlist (mode audio): lanjut ke lagu berikutnya
+                        if (state == Player.STATE_ENDED && Playback.audioOnly && Playback.loop == 1) Playback.next(applicationContext, this@apply)
                     }
 
                     override fun onPlayerError(error: PlaybackException) {

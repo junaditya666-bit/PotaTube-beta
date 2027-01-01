@@ -7,6 +7,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -15,8 +16,6 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.horizontalDrag
@@ -64,7 +63,7 @@ import kotlin.math.abs
 
 /**
  * Nav bar "liquid glass": memburamkan konten di belakangnya (Android 12+), pil membesar saat ditahan,
- * melar dan bergetar saat digeser, lalu memantul saat dilepas.
+ * melar dan bergetar saat digeser, lalu memantul saat dilepas. Saat ditahan bar berpendar (glow).
  */
 @Composable
 fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
@@ -77,13 +76,17 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     val lifted by remember { derivedStateOf { bulge.value > 1.06f } }
     LaunchedEffect(Unit) {
         snapshotFlow { held || abs(position.value - current) > 0.05f }
-            .collectLatest { bulge.animateTo(if (it) 1.32f else 1f, spring(0.65f, 1800f)) }
+            .collectLatest { bulge.animateTo(if (it) 1.38f else 1f, spring(0.65f, 1800f)) }
     }
     val lens = rememberGraphicsLayer()
     val icons = rememberGraphicsLayer()
     // Melar liquid glass: arah/kecepatan tarikan jari dan goyangan jeli saat ditekan
     var pull by remember { mutableFloatStateOf(0f) }
     val stretch by animateFloatAsState(pull, spring(0.75f, 420f), label = "stretch")
+    // Kapsul besar ikut tertarik sedikit ke arah geseran
+    var tug by remember { mutableFloatStateOf(0f) }
+    val tugged by animateFloatAsState(tug, spring(0.7f, 300f), label = "tug")
+    val glow by animateFloatAsState(if (held) 1f else 0f, label = "glow")
     val jellyX by animateFloatAsState(if (held) 1.04f else 1f, spring(0.65f, 350f), label = "jellyX")
     val jellyY by animateFloatAsState(if (held) 1.02f else 1f, spring(0.65f, 800f), label = "jellyY")
     val big by animateFloatAsState(if (held) 1.05f else 1f, spring(0.55f, 700f), label = "big")
@@ -94,7 +97,10 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     val view = LocalView.current
     val pick by rememberUpdatedState(onSelect)
     val blur = Build.VERSION.SDK_INT >= 31
-    val fill = MaterialTheme.colorScheme.surface.copy(alpha = if (!blur) 0.92f else if (held) 0.55f else 0.42f)
+    val fill = MaterialTheme.colorScheme.surface.copy(alpha = if (blur) 0.42f else 0.92f)
+    val ink = MaterialTheme.colorScheme.onSurface
+    // Jarak kapsul mini diam ke tepi kapsul besar
+    val gap = 4.dp
 
     // Skala kapsul mini: memanjang searah geseran (ekor tertinggal), lalu memantul
     fun capsuleScale(): Offset {
@@ -115,16 +121,19 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
             .graphicsLayer {
                 scaleX = big
                 scaleY = big
+                translationX = tugged * 3.dp.toPx()
             }
             .pointerInput(Unit) {
-                val tabWidth = size.width / 4f
-                fun slot(x: Float) = (x / tabWidth).toInt().coerceIn(0, 3)
+                val inset = gap.toPx()
+                val tabWidth = (size.width - inset * 2) / 4f
+                fun slot(x: Float) = ((x - inset) / tabWidth).toInt().coerceIn(0, 3)
+                fun at(x: Float) = ((x - inset) / tabWidth - 0.5f).coerceIn(0f, 3f)
                 var move: Job? = null
                 var release: Job? = null
                 var settle: Job? = null
                 fun follow(x: Float, stiffness: Float, wait: Long = 0) {
                     move?.cancel()
-                    move = scope.launch { delay(wait); position.animateTo((x / tabWidth - 0.5f).coerceIn(0f, 3f), spring(0.77f, stiffness)) }
+                    move = scope.launch { delay(wait); position.animateTo(at(x), spring(0.77f, stiffness)) }
                 }
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -134,7 +143,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                     follow(down.position.x, 420f)
                     horizontalDrag(down.id) {
                         move?.cancel()
-                        val x = (it.position.x / tabWidth - 0.5f).coerceIn(0f, 3f)
+                        val x = at(it.position.x)
                         move = scope.launch { position.snapTo(x) }
                         if (slot(it.position.x) != target) {
                             target = slot(it.position.x)
@@ -142,12 +151,14 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                         }
                         val dt = (it.uptimeMillis - it.previousUptimeMillis).coerceAtLeast(1L)
                         pull = ((it.position.x - it.previousPosition.x) / dt / density / 2f).coerceIn(-0.4f, 0.4f)
+                        tug = (it.position.x / size.width * 2f - 1f).coerceIn(-1.4f, 1.4f)
                         settle?.cancel()
                         settle = scope.launch { delay(60); pull = 0f }
                         it.consume()
                     }
                     settle?.cancel()
                     pull = 0f
+                    tug = 0f
                     pick(target)
                     release = scope.launch { delay(160); held = false }
                     move?.cancel()
@@ -168,78 +179,75 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                     drawLayer(blurred)
                 }
                 drawRect(fill)
+                // Glow saat ditahan: terang merata plus pendar di bawah kapsul mini
+                if (glow > 0.01f) {
+                    val inset = gap.toPx()
+                    val center = Offset(inset + (position.value + 0.5f) * (size.width - inset * 2) / 4f, size.height / 2)
+                    drawRect(Color.White.copy(alpha = 0.06f * glow))
+                    drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * glow), Color.Transparent), center, size.height * 1.8f))
+                }
             }
             .glassSheen(100.dp, 0.04f)
         )
-        Box(
-            Modifier.fillMaxWidth(1f / 4f).fillMaxHeight()
-                .graphicsLayer {
-                    translationX = position.value * size.width
-                    transformOrigin = TransformOrigin(0.5f + stretch.coerceIn(-0.35f, 0.35f), 0.5f)
-                    val k = capsuleScale()
-                    scaleX = k.x
-                    scaleY = k.y
-                }
-                .padding(5.dp)
-                .glassShadow(100.dp)
-                .clip(CircleShape)
-                .drawBehind {
-                    // Tepi membiaskan isi di belakang (Android 13+); bagian tengah hanya saat diangkat
-                    if (blur || lifted) {
-                        val pad = 5.dp.toPx()
-                        lens.record {
-                            scale(if (lifted) 1.25f else 1f) { translate(-(origin.x + position.value * (size.width + pad * 2) + pad), -(origin.y + pad)) { drawLayer(backdrop) } }
-                            // Ikon & teks ikut dibiaskan, tetap di posisi aslinya (skala kapsul dinetralkan)
-                            if (lifted) {
-                                val w = size.width + pad * 2
-                                val k = capsuleScale()
-                                val pivot = Offset((0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w - pad, size.height / 2)
+        Box(Modifier.matchParentSize().padding(gap)) {
+            Box(
+                Modifier.fillMaxWidth(1f / 4f).fillMaxHeight()
+                    .graphicsLayer {
+                        translationX = position.value * size.width
+                        transformOrigin = TransformOrigin(0.5f + stretch.coerceIn(-0.35f, 0.35f), 0.5f)
+                        val k = capsuleScale()
+                        scaleX = k.x
+                        scaleY = k.y
+                    }
+                    .clip(CircleShape)
+                    .drawBehind {
+                        // Diam: isian datar saja. Diangkat: pembiasan tepi (Android 13+), tanpa zoom
+                        if (lifted) {
+                            val inset = gap.toPx()
+                            val w = size.width
+                            val k = capsuleScale()
+                            val pivot = Offset((0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w, size.height / 2)
+                            lens.record {
+                                // Skala kapsul dinetralkan: latar dan ikon tetap seukuran aslinya
                                 scale(1f / k.x, 1f / k.y, pivot) {
-                                    translate(-(position.value * w + pad), -pad) { drawLayer(icons) }
+                                    translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
+                                    translate(-(position.value * w), 0f) { drawLayer(icons) }
                                 }
                             }
+                            lens.renderEffect = if (Build.VERSION.SDK_INT >= 33) Droplet.effect(size, 14.dp.toPx(), 1f) else null
+                            drawLayer(lens)
                         }
-                        // Diam: buram saja tanpa distorsi; diangkat: pembiasan tetesan air
-                        lens.renderEffect = if (!blur) null else if (!lifted) BlurEffect(radius * 2, radius * 2, TileMode.Clamp)
-                            else if (Build.VERSION.SDK_INT >= 33) Droplet.effect(size, 14.dp.toPx(), 1f) else null
-                        drawLayer(lens)
-                    }
-                }
-                .glassSheen(100.dp, if (lifted) 0.05f else 0.28f)
-                .dropletRim(),
-        )
-        Row(Modifier.fillMaxSize().drawWithContent {
-            icons.record { this@drawWithContent.drawContent() }
-            if (!lifted) drawLayer(icons) else {
-                // Di area kapsul mini, ikon hanya tampil lewat lensa air
-                val w = size.width / tabs.size
-                val pad = 5.dp.toPx()
-                val k = capsuleScale()
-                val left = position.value * w
-                val px = left + (0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w
-                val r = size.height / 2 - pad
-                val area = Rect(px + (left + pad - px) * k.x, size.height / 2 - r * k.y, px + (left + w - pad - px) * k.x, size.height / 2 + r * k.y)
-                val hole = Path().apply { addRoundRect(RoundRect(area, CornerRadius(r * k.x, r * k.y))) }
-                clipPath(hole, ClipOp.Difference) { drawLayer(icons) }
-            }
-        }) {
-            tabs.forEachIndexed { index, (icon, label) ->
-                val color = if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().graphicsLayer {
-                        val z = 1f + (bulge.value - 1f).coerceAtLeast(0f) * 0.7f * (1f - abs(index - position.value)).coerceAtLeast(0f)
-                        scaleX = z
-                        scaleY = z
-                    }.semantics(mergeDescendants = true) {
-                        role = Role.Tab
-                        this.selected = index == current
-                        onClick { pick(index); true }
+                        drawRect(ink.copy(alpha = if (lifted) 0.04f else 0.10f))
                     },
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(icon, null, tint = color)
-                    Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            )
+            Row(Modifier.fillMaxSize().drawWithContent {
+                icons.record { this@drawWithContent.drawContent() }
+                if (!lifted) drawLayer(icons) else {
+                    // Di area kapsul mini, ikon hanya tampil lewat lensa air
+                    val w = size.width / tabs.size
+                    val k = capsuleScale()
+                    val left = position.value * w
+                    val px = left + (0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w
+                    val r = size.height / 2
+                    val area = Rect(px + (left - px) * k.x, r - r * k.y, px + (left + w - px) * k.x, r + r * k.y)
+                    val hole = Path().apply { addRoundRect(RoundRect(area, CornerRadius(r * k.x, r * k.y))) }
+                    clipPath(hole, ClipOp.Difference) { drawLayer(icons) }
+                }
+            }) {
+                tabs.forEachIndexed { index, (icon, label) ->
+                    val color = if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants = true) {
+                            role = Role.Tab
+                            this.selected = index == current
+                            onClick { pick(index); true }
+                        },
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(icon, null, tint = color)
+                        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

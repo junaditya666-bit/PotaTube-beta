@@ -276,6 +276,7 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
                             audioOnly = !audioOnly
                             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, audioOnly).build()
+                            Playback.applyLoop(player)
                         }) { Icon(if (audioOnly) Icons.Rounded.MusicNote else Icons.Rounded.Videocam, "Mode audio atau video") }
                         Box {
                             LiquidIconButton({ more = true }) { Icon(Icons.Rounded.MoreVert, "Pengaturan") }
@@ -317,6 +318,21 @@ fun PlayerScreen(act: MainActivity, onClose: () -> Unit, onOpen: (String) -> Uni
                         val shown = scrub?.let { (it * duration).toLong() } ?: position
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${clock(shown / 1000)} / ${clock(duration / 1000)}", Modifier.weight(1f), fontSize = 12.sp)
+                            // Satu tombol bergilir: mati, satu playlist, satu lagu
+                            if (audioOnly) {
+                                LiquidIconButton({
+                                    Playback.loop = (Playback.loop + 1) % 3
+                                    Playback.applyLoop(player)
+                                    toast(ctx, listOf("Loop mati", "Loop satu playlist", "Loop satu lagu")[Playback.loop])
+                                }) {
+                                    Icon(
+                                        if (Playback.loop == 2) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                        "Mode loop",
+                                        tint = if (Playback.loop == 0) Color.White.copy(alpha = 0.5f) else MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
                             LiquidIconButton({
                                 act.requestedOrientation =
                                     if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE

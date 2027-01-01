@@ -47,6 +47,12 @@ fun UserScreen(open: (String) -> Unit) {
         "subs" to "Langganan", "friends" to "Teman", "settings" to "Pengaturan",
     )
 
+    // Koleksi yang dibuka menjadi playlist (dipakai tombol loop satu playlist)
+    fun openFrom(list: List<Video>, v: Video) {
+        Playback.queue = list.map { it.url }
+        open(v.url)
+    }
+
     Column(Modifier.fillMaxSize()) {
         TopBar("Pengguna")
         LazyColumn(
@@ -61,7 +67,10 @@ fun UserScreen(open: (String) -> Unit) {
             } else if (section.isEmpty()) {
                 item { ProfileHeader(me.uid, me.name, true) }
                 if (YtAccount.available) item { YoutubeCard { login = true } }
-                item { Shelf("Histori  ›", Cloud.library["history"].orEmpty().take(15), { section = "history" }) { open(it.url) } }
+                item {
+                    val history = Cloud.library["history"].orEmpty()
+                    Shelf("Histori  ›", history.take(15), { section = "history" }) { openFrom(history, it) }
+                }
                 item {
                     val collections = listOf("likes", "later", "saved").map { id ->
                         val list = Cloud.library[id].orEmpty()
@@ -87,7 +96,7 @@ fun UserScreen(open: (String) -> Unit) {
                 }
                 else if (list.isEmpty()) item { Notice("Belum ada isi.") }
                 else if (section == "subs") items(list) { sub -> ChannelRow(sub) { openChannel(ctx, sub.url) } }
-                else items(list) { VideoCard(it) { open(it.url) } }
+                else items(list) { video -> VideoCard(video) { openFrom(list, video) } }
             }
         }
     }
