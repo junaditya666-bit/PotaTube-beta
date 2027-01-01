@@ -1,31 +1,18 @@
 package com.potatube.app
 
-import org.schabi.newpipe.extractor.localization.Localization
-import org.schabi.newpipe.extractor.localization.ContentCountry
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import org.schabi.newpipe.extractor.Image
-import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.channel.ChannelInfo
-import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
-import org.schabi.newpipe.extractor.channel.tabs.ChannelTabs
-import org.schabi.newpipe.extractor.comments.CommentsInfo
-import org.schabi.newpipe.extractor.comments.CommentsInfoItem
-import org.schabi.newpipe.extractor.Page
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import org.schabi.newpipe.extractor.downloader.Downloader
-import org.schabi.newpipe.extractor.downloader.Request
-import org.schabi.newpipe.extractor.downloader.Response
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
-import org.schabi.newpipe.extractor.stream.StreamInfo
-import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
 
@@ -37,20 +24,11 @@ data class Video(
     val thumb: String? = null,
     val duration: Long = 0,
     val avatar: String? = null,
+    val views: Long = -1,
+    val short: Boolean = false,
 )
 
-fun List<Image>.best(): String? = maxByOrNull { it.height }?.url
-
-fun List<Image>.medium(): String? = filter { it.height >= 180 }.minByOrNull { it.height }?.url ?: best()
-
-fun StreamInfoItem.video(channelName: String = "", channelLink: String = "", channelAvatar: String? = null) = Video(
-    url, name,
-    uploaderName?.takeIf { it.isNotEmpty() } ?: channelName,
-    uploaderUrl?.takeIf { it.isNotEmpty() } ?: channelLink,
-    thumbnails.medium(), duration, uploaderAvatars.best() ?: channelAvatar,
-)
-
-class Comment(val name: String, val text: String, val avatar: String?, val thread: Page?, val count: Int, val channel: String?) {
+class Comment(val name: String, val text: String, val avatar: String?, val thread: String?, val count: Int, val channel: String?) {
     var open by mutableStateOf(false)
     var busy by mutableStateOf(false)
     var replies by mutableStateOf(emptyList<Comment>())
@@ -58,56 +36,77 @@ class Comment(val name: String, val text: String, val avatar: String?, val threa
     var shown by mutableStateOf(6)
 }
 
-/** Pengunduh HTTP yang dipakai NewPipeExtractor. */
-object Http : Downloader() {
-    override fun execute(request: Request): Response {
-        val c = URL(request.url()).openConnection() as HttpURLConnection
-        c.requestMethod = request.httpMethod()
-        c.connectTimeout = 20_000
-        c.readTimeout = 30_000
-        c.setRequestProperty("User-Agent", UA)
-        request.headers().forEach { (name, values) ->
-            values.forEachIndexed { i, v -> if (i == 0) c.setRequestProperty(name, v) else c.addRequestProperty(name, v) }
-        }
-        request.dataToSend()?.let { body ->
-            c.doOutput = true
-            c.outputStream.use { it.write(body) }
-        }
-        val code = c.responseCode
-        if (code == 429) throw ReCaptchaException("YouTube membatasi permintaan (429)", request.url())
-        val text = (if (code >= 400) c.errorStream else c.inputStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-        return Response(code, c.responseMessage, c.headerFields.filterKeys { it != null }, text, c.url.toString())
-    }
+class ChannelInfo(val name: String, val avatar: String?, val banner: String?, val subscribers: String, val description: String)
+
+/** Parameter tab channel InnerTube. */
+object ChannelTabs {
+    const val VIDEOS = "EgZ2aWRlb3PyBgQKAjoA"
+    const val SHORTS = "EgZzaG9ydHPyBgUKA5oBAA%3D%3D"
+    const val LIVESTREAMS = "EgdzdHJlYW1z8gYECgJ6AA%3D%3D"
+    const val PLAYLISTS = "EglwbGF5bGlzdHPyBgQKAkIA"
 }
 
+class ContentNotAvailableException(message: String) : Exception(message)
+
+/** Data YouTube untuk layar app; semuanya lewat InnerTube (YtAccount.data memakai akun bila terhubung). */
 object Yt {
-    private val yt get() = ServiceList.YouTube
+    private suspend fun api(endpoint: String, key: String, value: String) =
+        YtAccount.data(endpoint, JSONObject().put(key, value))
 
-    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    // Permintaan dan pembacaan JSON di thread latar
+    private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private fun find(query: String) = yt.getSearchExtractor(query).apply { fetchPage() }
-        .initialPage.items.filterIsInstance<StreamInfoItem>()
+    private suspend fun find(query: String): List<Video> = io { YtParse.search(api("search", "query", query)) }
 
-    /** Tebakan kata pencarian asli YouTube. */
-    suspend fun suggest(text: String): List<String> = io { yt.suggestionExtractor.suggestionList(text) }
+    /** Tebakan kata pencarian asli YouTube (layanan saran YouTube; InnerTube tidak punya endpoint-nya). */
+    suspend fun suggest(text: String): List<String> = withContext(Dispatchers.IO) {
+        val http = URL(
+            "https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&ie=utf-8&oe=utf-8" +
+                "&hl=${Region.language}&gl=${Region.country}&q=${URLEncoder.encode(text, "UTF-8")}",
+        ).openConnection() as HttpURLConnection
+        http.connectTimeout = 10_000
+        http.readTimeout = 10_000
+        val list = JSONArray(http.inputStream.bufferedReader().use { it.readText() }).getJSONArray(1)
+        (0 until list.length()).map { list.getString(it) }
+    }
 
-    suspend fun search(query: String): List<Video> = io { find(query).map { it.video() } }
+    suspend fun search(query: String): List<Video> = find(query)
+
+    private suspend fun browse(url: String, tab: String) = YtAccount.data(
+        "browse", JSONObject().put("browseId", YtAccount.channelId(url)).put("params", tab),
+    )
+
+    suspend fun channelInfo(url: String): ChannelInfo =
+        io { YtParse.channel(api("browse", "browseId", YtAccount.channelId(url))) }
+
+    // Channel tanpa tab itu dijawab dengan tab Beranda: dianggap kosong
+    private fun content(page: JSONObject, tab: String): JSONObject? = YtParse.tab(
+        page,
+        when (tab) {
+            ChannelTabs.SHORTS -> "/shorts"
+            ChannelTabs.LIVESTREAMS -> "/streams"
+            ChannelTabs.PLAYLISTS -> "/playlists"
+            else -> "/videos"
+        },
+    )
 
     suspend fun channel(url: String, tab: String = ChannelTabs.VIDEOS): List<Video> = io {
-        val info = ChannelInfo.getInfo(yt, url)
-        val link = info.tabs.firstOrNull { tab in it.contentFilters } ?: return@io emptyList<Video>()
-        ChannelTabInfo.getInfo(yt, link).relatedItems.filterIsInstance<StreamInfoItem>().map { it.video(info.name, url, info.avatars.best()) }
+        val page = browse(url, tab)
+        val info = YtParse.channel(page)
+        val items = content(page, tab) ?: return@io emptyList<Video>()
+        val list = if (tab == ChannelTabs.SHORTS) YtParse.shorts(items) else YtParse.videos(items)
+        list.map { it.copy(channel = info.name, channelUrl = url, avatar = info.avatar) }
     }
 
     suspend fun playlists(url: String): List<Video> = io {
-        val info = ChannelInfo.getInfo(yt, url)
-        val link = info.tabs.firstOrNull { ChannelTabs.PLAYLISTS in it.contentFilters } ?: return@io emptyList<Video>()
-        ChannelTabInfo.getInfo(yt, link).relatedItems.filterIsInstance<org.schabi.newpipe.extractor.playlist.PlaylistInfoItem>()
-            .map { Video(it.url, it.name, info.name, url, it.thumbnails.best()) }
+        val page = browse(url, ChannelTabs.PLAYLISTS)
+        val name = YtParse.channel(page).name
+        val items = content(page, ChannelTabs.PLAYLISTS) ?: return@io emptyList<Video>()
+        YtParse.playlists(items).map { it.copy(channel = name, channelUrl = url) }
     }
 
     suspend fun playlist(url: String): List<Video> = io {
-        org.schabi.newpipe.extractor.playlist.PlaylistInfo.getInfo(yt, url).relatedItems.map { it.video() }
+        YtParse.videos(api("browse", "browseId", "VL" + url.substringAfter("list=").substringBefore('&')))
     }
 
     // YouTube sudah menghapus halaman Trending: "viral" diambil dari topik acak di negara pengguna
@@ -117,7 +116,7 @@ object Yt {
             "podcast indonesia terbaru", "film pendek indonesia", "timnas indonesia", "otomotif indonesia", "hewan lucu indonesia", "dangdut terbaru")
         else listOf("viral", "trending", "comedy", "food", "music", "news", "gaming", "vlog", "sports", "movie", "podcast", "animals").map { "$it ${Region.name}" }
         return gather(topics.shuffled().take(6)) { query ->
-            io { find(query).filter { !it.isShort() && (it.viewCount < 0 || it.viewCount >= 20_000) }.map { it.video() } }.shuffled().take(12)
+            find(query).filter { !it.isShort() && (it.views < 0 || it.views >= 20_000) }.shuffled().take(12)
         }
     }
 
@@ -125,12 +124,12 @@ object Yt {
         items.map { async { runCatching { load(it) }.getOrDefault(emptyList()) } }.awaitAll().flatten()
     }
 
-    private fun StreamInfoItem.isShort() = isShortFormContent || duration in 1L..62L
+    private fun Video.isShort() = short || duration in 1L..62L
 
     private suspend fun related(url: String): List<Video> =
-        info(url).relatedItems.filterIsInstance<StreamInfoItem>().filterNot { it.isShort() }.map { it.video() }
+        io { YtParse.watch(api("next", "videoId", Cloud.key(url))).related.filterNot { it.isShort() } }
 
-    private suspend fun findShorts(query: String): List<Video> = io { find(query).filter { it.isShort() }.map { it.video() } }
+    private suspend fun findShorts(query: String): List<Video> = find(query).filter { it.isShort() }
 
     private fun keywords(title: String) = title.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
         .filter { it.length > 3 && it != "shorts" && it != "video" }.take(4).joinToString(" ")
@@ -182,44 +181,30 @@ object Yt {
     // Cache 10 menit agar Shorts berikutnya bisa disiapkan lebih dulu
     suspend fun info(url: String): StreamInfo =
         infoCache[url]?.takeIf { System.currentTimeMillis() - it.first < 600_000 }?.second
-            ?: io { extract(url) }.also { infoCache[url] = System.currentTimeMillis() to it }
+            ?: io { YtStream.load(url) }.also { infoCache[url] = System.currentTimeMillis() to it }
 
     fun forget(url: String) { infoCache.remove(url) }
 
-    // Coba ulang, lalu coba wilayah lain bila YouTube menjawab UNPLAYABLE
-    private fun extract(url: String): StreamInfo = runCatching { StreamInfo.getInfo(yt, url) }
-        .recoverCatching { StreamInfo.getInfo(yt, url) }
-        .recoverCatching {
-            StreamInfo.getInfo(yt.getStreamExtractor(url).apply {
-                forceContentCountry(ContentCountry("US"))
-                forceLocalization(Localization("en", "US"))
-            })
-        }.getOrThrow()
+    private suspend fun commentPage(token: String) = io { YtParse.comments(api("next", "continuation", token)) }
 
     /** Jumlah komentar dan komentar teratas. */
-    suspend fun topComment(url: String): Pair<Int, Comment?> = io {
-        val page = CommentsInfo.getInfo(yt, url)
-        (page?.commentsCount ?: -1) to page?.relatedItems?.firstOrNull()?.comment()
+    suspend fun topComment(url: String): Pair<Int, Comment?> {
+        val token = info(url).comments ?: return -1 to null
+        return io {
+            val page = api("next", "continuation", token)
+            YtParse.commentCount(page) to YtParse.comments(page).first.firstOrNull()
+        }
     }
 
     private val avatars = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** Cadangan bila komentar datang tanpa foto: ambil dari channel penulisnya. */
-    suspend fun avatar(channel: String): String? = avatars[channel] ?: runCatching {
-        io { ChannelInfo.getInfo(yt, channel).avatars.best() }
-    }.getOrNull()?.also { avatars[channel] = it }
-
-    private fun CommentsInfoItem.comment() =
-        Comment(uploaderName.orEmpty(), commentText.content.orEmpty(), uploaderAvatars.best(), replies, replyCount, uploaderUrl)
+    suspend fun avatar(channel: String): String? = avatars[channel]
+        ?: runCatching { channelInfo(channel).avatar }.getOrNull()?.also { avatars[channel] = it }
 
     /** Komentar asli YouTube (hanya baca). */
-    suspend fun comments(url: String): List<Comment> = io {
-        CommentsInfo.getInfo(yt, url)?.relatedItems?.map { it.comment() }.orEmpty()
-    }
+    suspend fun comments(url: String): List<Comment> = info(url).comments?.let { commentPage(it).first }.orEmpty()
 
     /** Balasan sebuah komentar; nilai kedua = halaman berikutnya bila masih ada. */
-    suspend fun replies(url: String, page: Page): Pair<List<Comment>, Page?> = io {
-        val result = yt.getCommentsExtractor(url).getPage(page)
-        result.items.map { it.comment() } to result.nextPage
-    }
+    suspend fun replies(url: String, page: String): Pair<List<Comment>, String?> = commentPage(page)
 }
