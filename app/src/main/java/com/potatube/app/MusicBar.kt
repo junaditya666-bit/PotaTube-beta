@@ -32,7 +32,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
 import kotlin.math.abs
 import kotlinx.coroutines.delay
-import org.schabi.newpipe.extractor.stream.StreamInfoItem
 
 private val skipped = mutableSetOf<String>()
 
@@ -95,7 +94,7 @@ fun MusicBar(player: ExoPlayer, content: GraphicsLayer, onExpand: () -> Unit) {
     val source = remember(content) { Backdrop(content) }
     val video = Video(
         url, info?.name.orEmpty(), info?.uploaderName.orEmpty(), info?.uploaderUrl.orEmpty(),
-        info?.thumbnails?.best(), info?.duration ?: 0L, info?.uploaderAvatars?.best(),
+        info?.thumbnail, info?.duration ?: 0L, info?.uploaderAvatar,
     )
     val liked = Cloud.has("likes", url)
     val ink = MaterialTheme.colorScheme.onSurface
@@ -143,7 +142,7 @@ fun MusicBar(player: ExoPlayer, content: GraphicsLayer, onExpand: () -> Unit) {
                     Playback.next(ctx.applicationContext, player)
                 } else {
                     skipped += url
-                    info?.relatedItems?.filterIsInstance<StreamInfoItem>()
+                    info?.related
                         ?.firstOrNull { it.url !in skipped && it.duration > 62 }
                         ?.let { Playback.open(ctx.applicationContext, player, it.url) }
                 }
