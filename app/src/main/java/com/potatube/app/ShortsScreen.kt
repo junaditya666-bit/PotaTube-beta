@@ -36,8 +36,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
-import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
-import org.schabi.newpipe.extractor.stream.StreamInfo
 
 internal val shortsCache = mutableStateListOf<Video>()
 private var shortsPage = 0
@@ -116,7 +114,7 @@ fun ShortsScreen(active: Boolean) {
             val loaded = Yt.info(current)
             play(ctx.applicationContext, player, current, loaded, loaded.qualities().pick(cap), 0)
             info = loaded
-            if (active) Cloud.record(Video(current, loaded.name, loaded.uploaderName.orEmpty(), loaded.uploaderUrl.orEmpty(), loaded.thumbnails.best()))
+            if (active) Cloud.record(Video(current, loaded.name, loaded.uploaderName, loaded.uploaderUrl, loaded.thumbnail))
             ready = current
             skipped = 0
         } catch (e: CancellationException) {
@@ -169,7 +167,7 @@ fun ShortsScreen(active: Boolean) {
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         if (video.channelUrl.isNotEmpty()) {
-                            val channel = Video(video.channelUrl, video.channel, video.channel, video.channelUrl, loaded?.uploaderAvatars?.best())
+                            val channel = Video(video.channelUrl, video.channel, video.channel, video.channelUrl, loaded?.uploaderAvatar)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 AsyncImage(
                                     channel.thumb, "Profil channel",
