@@ -5,7 +5,6 @@ import androidx.compose.runtime.setValue
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.text.Html
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -25,7 +24,6 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.io.File
 import java.util.concurrent.Executors
 import androidx.media3.datasource.HttpDataSource
@@ -79,7 +77,7 @@ object MediaCache {
 /** Unduh awal video (sekitar 1 MB per trek) ke cache. */
 suspend fun prebuffer(ctx: Context, info: StreamInfo, cap: Int) = withContext(Dispatchers.IO) {
     val q = info.qualities().pick(cap) ?: return@withContext
-    listOfNotNull(q.stream.content, if (q.needsAudio) info.bestAudio()?.content else null).forEach {
+    listOfNotNull(q.stream.url, if (q.needsAudio) info.bestAudio()?.url else null).forEach {
         val spec = DataSpec.Builder().setUri(it).setLength(1_000_000).build()
         CacheWriter(MediaCache.factory(ctx).createDataSource(), spec, null, null).cache()
     }
@@ -97,8 +95,8 @@ fun DescriptionSheet(info: StreamInfo, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(info.name, fontWeight = FontWeight.Bold)
-            Text("${info.viewCount.coerceAtLeast(0)} x ditonton • ${info.likeCount.coerceAtLeast(0)} suka • ${info.textualUploadDate.orEmpty()}")
-            Text(Html.fromHtml(info.description?.content.orEmpty(), Html.FROM_HTML_MODE_COMPACT).toString())
+            Text("${info.views} x ditonton • ${info.likes} suka • ${info.uploaded}")
+            Text(info.description)
         }
     }
 }

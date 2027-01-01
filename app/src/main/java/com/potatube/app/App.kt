@@ -6,9 +6,6 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import org.schabi.newpipe.extractor.NewPipe
-import org.schabi.newpipe.extractor.localization.ContentCountry
-import org.schabi.newpipe.extractor.localization.Localization
 
 class App : Application() {
     /** Satu pemutar utama; PlaybackService memakainya untuk background play. */
@@ -55,7 +52,6 @@ class App : Application() {
         // Aktifkan mesin jaringan Cronet (HTTP/3) milik Google Play Services
         runCatching { com.google.android.gms.net.CronetProviderInstaller.installProvider(this) }
         Region.init(this)
-        NewPipe.init(Http, Localization(Region.language, Region.country), ContentCountry(Region.country))
         Prefs.init(this)
         Cloud.init(this)
         NotifyJob.schedule(this)
