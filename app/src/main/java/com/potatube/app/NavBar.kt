@@ -205,7 +205,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                     }
                     .clip(CircleShape)
                     .drawBehind {
-                        // Diam: isian datar saja. Diangkat: beranda, kapsul besar, dan ikon dibiaskan bersama (Android 13+)
+                        // Diam: isian datar saja. Diangkat: beranda dan kapsul besar tampil bening, ikon dibiaskan (Android 13+)
                         if (lifted) {
                             val inset = gap.toPx()
                             val w = size.width
@@ -213,13 +213,15 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                             val pill = Path().apply { addRoundRect(RoundRect(0f, 0f, full.width, full.height, CornerRadius(full.height / 2))) }
                             val k = capsuleScale()
                             val pivot = Offset((0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w, size.height / 2)
-                            // Lensa bening supaya beranda tetap terlihat. Jangan pakai layer `blurred` milik kapsul besar
-                            // di sini: di 3.5.0 itu membuat app force close saat navbar disentuh
+                            // `backdrop` digambar langsung, JANGAN direkam ke dalam `lens`: layer ber-efek shader yang
+                            // berisi beranda membuat app force close saat navbar disentuh (3.5.0 dan 3.6.0)
+                            // Skala kapsul dinetralkan: isi tetap seukuran aslinya
+                            scale(1f / k.x, 1f / k.y, pivot) {
+                                translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
+                                translate(-(inset + position.value * w), -inset) { clipPath(pill) { barTint(full) } }
+                            }
                             lens.record {
-                                // Skala kapsul dinetralkan: isi tetap seukuran aslinya
                                 scale(1f / k.x, 1f / k.y, pivot) {
-                                    translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
-                                    translate(-(inset + position.value * w), -inset) { clipPath(pill) { barTint(full) } }
                                     translate(-(position.value * w), 0f) { drawLayer(icons) }
                                 }
                             }
