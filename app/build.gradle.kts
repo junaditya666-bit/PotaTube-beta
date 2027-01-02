@@ -28,8 +28,8 @@ android {
         applicationId = "com.potatube.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 383
-        versionName = "3.8.3.beta"
+        versionCode = 384
+        versionName = "3.8.4.beta"
     }
     // Kunci debug tetap, supaya APK baru bisa menimpa yang lama tanpa uninstall
     signingConfigs {

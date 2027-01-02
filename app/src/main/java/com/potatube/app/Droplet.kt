@@ -49,9 +49,8 @@ object Droplet {
         RenderEffect.createRuntimeShaderEffect(it, "content").asComposeRenderEffect()
     }
 
-    // Lensa kapsul mini ala Liquid Glass: dipasang di seluruh layar. Isi diambil dari LEBIH LUAR (lensa cekung),
-    // jadi semua di bawah kapsul mengecil dan garis kapsul besar menyempit ke dalam.
-    // Bezel bias lebar (0.65 radius) dengan warna terurai mengikuti bibir
+    // Lensa kapsul mini ala Liquid Glass: dipasang di seluruh layar. Tengah tidak diubah. Di bezel isi diambil dari
+    // luar lalu di bibir berbalik ke dalam, jadi isinya terlipat (tercermin). Warna hanya dari uraian isi itu sendiri
     private val lensShader = runCatching {
         RuntimeShader(
             """
@@ -64,24 +63,23 @@ object Droplet {
                 float span = max(halfSize.x - r, 0.0);
                 float2 v = p - float2(clamp(p.x, -span, span), 0.0);
                 float len = length(v);
-                if (len >= r) { return float4(content.eval(xy)); }
+                float4 orig = float4(content.eval(xy));
+                if (len >= r) { return orig; }
                 float2 n = v / max(len, 0.001);
-                float e = clamp(1.0 - (r - len) / (r * 0.65), 0.0, 1.0);
-                float2 at = center + p * 1.1 + n * (0.2 * r * e * e);
-                float2 spread = n * (0.07 * r * e * e);
-                float4 c = float4(content.eval(at));
-                c.r = float4(content.eval(at - spread)).r;
-                c.b = float4(content.eval(at + spread)).b;
-                // Pelangi di bezel: merah dan biru bertukar sisi tiap kuadran, tepi luar kehijauan
-                float q = p.x * p.y / (halfSize.x * r);
-                float arc = smoothstep(0.3, 0.7, e) * (1.0 - smoothstep(0.75, 0.98, e));
-                float3 hue = mix(float3(0.1, 0.25, 1.0), float3(1.0, 0.15, 0.1), smoothstep(-0.08, 0.08, q));
-                c.rgb += hue * (0.4 * arc * clamp(abs(q) * 3.0, 0.0, 1.0));
-                float lip = smoothstep(0.82, 0.92, e) * (1.0 - smoothstep(0.92, 1.0, e));
-                c.rgb += float3(0.15, 0.5, 0.35) * (0.45 * lip);
-                float rim = smoothstep(r * 0.94, r, len);
-                c.rgb = min(c.rgb + 0.04 + 0.08 * e * e * e + rim * (0.22 + 0.25 * abs(n.y)), float3(1.0));
-                return c;
+                float x = len / r;
+                float d = 0.14 * smoothstep(0.35, 0.6, x) - 0.34 * smoothstep(0.8, 1.0, x);
+                float q = clamp(p.x * p.y / (halfSize.x * r) * 3.0, -1.0, 1.0) * smoothstep(0.45, 0.75, x);
+                float3 c = float3(0.0);
+                for (int i = -1; i <= 1; i++) {
+                    float j = float(i) * 0.015;
+                    c.r += float4(content.eval(xy + n * ((d + (j - 0.045) * q) * r))).r;
+                    c.g += float4(content.eval(xy + n * ((d + j * q) * r))).g;
+                    c.b += float4(content.eval(xy + n * ((d + (j + 0.045) * q) * r))).b;
+                }
+                c /= 3.0;
+                // Kaca sedikit terang (hitam tetap hitam) plus garis tipis di bibir
+                c += 0.13 * (1.0 - c) * smoothstep(0.0, 0.08, c) + 0.22 * smoothstep(0.955, 1.0, x);
+                return mix(orig, float4(min(c, float3(1.0)), orig.a), clamp(r - len, 0.0, 1.0));
             }
             """
         )
