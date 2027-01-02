@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -77,7 +78,6 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
         snapshotFlow { held || abs(position.value - current) > 0.05f }
             .collectLatest { bulge.animateTo(if (it) 1.38f else 1f, spring(0.65f, 1800f)) }
     }
-    val lens = rememberGraphicsLayer()
     val icons = rememberGraphicsLayer()
     // Melar liquid glass: arah/kecepatan tarikan jari dan goyangan jeli saat ditekan
     var pull by remember { mutableFloatStateOf(0f) }
@@ -110,6 +110,23 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
             val center = Offset(inset + (position.value + 0.5f) * (area.width - inset * 2) / 4f, area.height / 2)
             drawRect(Color.White.copy(alpha = 0.06f * glow), size = area)
             drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * glow), Color.Transparent), center, area.height * 1.8f), size = area)
+        }
+    }
+
+    // Lensa tanpa shader: isi digambar berlapis dari bibir ke tengah, skalanya beda tiap lapis.
+    // Jangan diganti RenderEffect: layer ber-efek shader yang berisi beranda membuat app force close (3.5.0 dan 3.6.0)
+    // shortcut: 14 undakan, bukan pembiasan per piksel; tambah bila undakannya terlihat
+    fun DrawScope.refract(content: DrawScope.() -> Unit) {
+        val band = size.height * 0.3f
+        val hw = size.width / 2
+        val hh = size.height / 2
+        for (i in 0..14) {
+            val t = band * i / 14
+            val e = 1f - i / 14f
+            // Tengah diperbesar sedikit; makin ke bibir makin banyak isi luar yang tertarik masuk
+            val d = band * 0.9f * e * e
+            val ring = Path().apply { addRoundRect(RoundRect(t, t, size.width - t, size.height - t, CornerRadius(hh - t))) }
+            clipPath(ring) { scale(1.12f * hw / (hw + d), 1.12f * hh / (hh + d)) { content() } }
         }
     }
 
@@ -204,8 +221,10 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                         scaleY = k.y
                     }
                     .clip(CircleShape)
+                    // Semburat pelangi di bibir lensa, hanya saat diangkat
+                    .then(if (lifted) Modifier.dropletRim() else Modifier)
                     .drawBehind {
-                        // Diam: isian datar saja. Diangkat: beranda dan kapsul besar tampil bening, ikon dibiaskan (Android 13+)
+                        // Diam: isian datar saja. Diangkat: semua di bawah kapsul (beranda, kapsul besar, ikon) terdistorsi
                         if (lifted) {
                             val inset = gap.toPx()
                             val w = size.width
@@ -213,20 +232,18 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                             val pill = Path().apply { addRoundRect(RoundRect(0f, 0f, full.width, full.height, CornerRadius(full.height / 2))) }
                             val k = capsuleScale()
                             val pivot = Offset((0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w, size.height / 2)
-                            // `backdrop` digambar langsung, JANGAN direkam ke dalam `lens`: layer ber-efek shader yang
-                            // berisi beranda membuat app force close saat navbar disentuh (3.5.0 dan 3.6.0)
-                            // Skala kapsul dinetralkan: isi tetap seukuran aslinya
-                            scale(1f / k.x, 1f / k.y, pivot) {
-                                translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
-                                translate(-(inset + position.value * w), -inset) { clipPath(pill) { barTint(full) } }
-                            }
-                            lens.record {
+                            refract {
+                                // Skala kapsul dinetralkan: isi tetap seukuran aslinya
                                 scale(1f / k.x, 1f / k.y, pivot) {
+                                    translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
+                                    translate(-(inset + position.value * w), -inset) {
+                                        clipPath(pill) { barTint(full) }
+                                        // Garis tepi kapsul besar, supaya ikut melengkung di dalam lensa
+                                        drawRoundRect(Color.White.copy(alpha = 0.3f), size = full, cornerRadius = CornerRadius(full.height / 2), style = Stroke(1.dp.toPx()))
+                                    }
                                     translate(-(position.value * w), 0f) { drawLayer(icons) }
                                 }
                             }
-                            lens.renderEffect = if (Build.VERSION.SDK_INT >= 33) Droplet.effect(size, 14.dp.toPx(), 1f) else null
-                            drawLayer(lens)
                         }
                         drawRect(ink.copy(alpha = 0.10f))
                     },
@@ -234,7 +251,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
             Row(Modifier.fillMaxSize().drawWithContent {
                 icons.record { this@drawWithContent.drawContent() }
                 if (!lifted) drawLayer(icons) else {
-                    // Di area kapsul mini, ikon hanya tampil lewat lensa air
+                    // Di area kapsul mini, ikon hanya tampil lewat lensa
                     val w = size.width / tabs.size
                     val k = capsuleScale()
                     val left = position.value * w
