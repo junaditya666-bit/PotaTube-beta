@@ -7,9 +7,11 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -77,8 +79,8 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     }
     val lens = rememberGraphicsLayer()
     val icons = rememberGraphicsLayer()
-    // Permukaan kapsul besar: hanya ini yang terlihat dari balik kapsul mini
-    val bar = rememberGraphicsLayer()
+    // Buram beranda khusus kapsul mini, terpisah dari milik kapsul besar
+    val lensBlur = rememberGraphicsLayer()
     // Melar liquid glass: arah/kecepatan tarikan jari dan goyangan jeli saat ditekan
     var pull by remember { mutableFloatStateOf(0f) }
     val stretch by animateFloatAsState(pull, spring(0.75f, 420f), label = "stretch")
@@ -101,6 +103,18 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     // Jarak kapsul mini diam ke tepi kapsul besar
     val gap = 4.dp
+
+    // Warna kaca dan glow kapsul besar; digambar juga di kapsul mini agar keduanya sama
+    fun DrawScope.barTint(area: Size) {
+        drawRect(fill, size = area)
+        // Glow saat ditahan: terang merata plus pendar di bawah kapsul mini
+        if (glow > 0.01f) {
+            val inset = gap.toPx()
+            val center = Offset(inset + (position.value + 0.5f) * (area.width - inset * 2) / 4f, area.height / 2)
+            drawRect(Color.White.copy(alpha = 0.06f * glow), size = area)
+            drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * glow), Color.Transparent), center, area.height * 1.8f), size = area)
+        }
+    }
 
     // Skala kapsul mini: memanjang searah geseran (ekor tertinggal), lalu memantul
     fun capsuleScale(): Offset {
@@ -176,20 +190,9 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                 if (blur) {
                     blurred.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
                     blurred.record { translate(-origin.x, -origin.y) { drawLayer(backdrop) } }
+                    drawLayer(blurred)
                 }
-                // Direkam agar kapsul mini bisa menampilkan kapsul besar, bukan beranda
-                bar.record {
-                    if (blur) drawLayer(blurred)
-                    drawRect(fill)
-                    // Glow saat ditahan: terang merata plus pendar di bawah kapsul mini
-                    if (glow > 0.01f) {
-                        val inset = gap.toPx()
-                        val center = Offset(inset + (position.value + 0.5f) * (size.width - inset * 2) / 4f, size.height / 2)
-                        drawRect(Color.White.copy(alpha = 0.06f * glow))
-                        drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * glow), Color.Transparent), center, size.height * 1.8f))
-                    }
-                }
-                drawLayer(bar)
+                barTint(size)
             }
             .glassSheen(100.dp, 0.04f)
         )
@@ -205,18 +208,38 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                     }
                     .clip(CircleShape)
                     .drawBehind {
-                        // Diam: isian datar saja. Diangkat: lensa berisi kapsul besar + ikon, tepinya membias (Android 13+)
+                        // Diam: isian datar saja. Diangkat: tampilan kapsul besar, lalu ikon yang membias di tepi (Android 13+)
                         if (lifted) {
                             val inset = gap.toPx()
                             val w = size.width
+                            val full = Size(w * 4 + inset * 2, size.height + inset * 2)
                             val k = capsuleScale()
                             val pivot = Offset((0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w, size.height / 2)
+                            drawRect(solid)
+                            // Jangan pakai layer `blurred` milik kapsul besar di sini, apalagi di dalam `lens`:
+                            // itu membuat app force close saat navbar disentuh (3.5.0)
+                            if (blur) {
+                                lensBlur.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                                lensBlur.record {
+                                    // Skala kapsul dinetralkan: isi tetap seukuran aslinya
+                                    scale(1f / k.x, 1f / k.y, pivot) {
+                                        translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
+                                    }
+                                }
+                                drawLayer(lensBlur)
+                            }
+                            scale(1f / k.x, 1f / k.y, pivot) {
+                                translate(-(inset + position.value * w), -inset) {
+                                    barTint(full)
+                                    // Di luar kapsul besar ditutup padat, jadi beranda tidak tembus
+                                    val pill = Path().apply { addRoundRect(RoundRect(0f, 0f, full.width, full.height, CornerRadius(full.height / 2))) }
+                                    clipPath(pill, ClipOp.Difference) {
+                                        drawRect(solid, Offset(-full.width, -full.height), Size(full.width * 3, full.height * 3))
+                                    }
+                                }
+                            }
                             lens.record {
-                                // Dasar padat: bagian yang menonjol keluar kapsul besar tidak tembus ke beranda
-                                drawRect(solid)
-                                // Skala kapsul dinetralkan: isi dan ikon tetap seukuran aslinya
                                 scale(1f / k.x, 1f / k.y, pivot) {
-                                    translate(-(inset + position.value * w), -inset) { drawLayer(bar) }
                                     translate(-(position.value * w), 0f) { drawLayer(icons) }
                                 }
                             }
