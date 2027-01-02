@@ -27,7 +27,6 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,9 +52,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -80,6 +77,8 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     }
     val lens = rememberGraphicsLayer()
     val icons = rememberGraphicsLayer()
+    // Permukaan kapsul besar: hanya ini yang terlihat dari balik kapsul mini
+    val bar = rememberGraphicsLayer()
     // Melar liquid glass: arah/kecepatan tarikan jari dan goyangan jeli saat ditekan
     var pull by remember { mutableFloatStateOf(0f) }
     val stretch by animateFloatAsState(pull, spring(0.75f, 420f), label = "stretch")
@@ -97,7 +96,8 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     val view = LocalView.current
     val pick by rememberUpdatedState(onSelect)
     val blur = Build.VERSION.SDK_INT >= 31
-    val fill = MaterialTheme.colorScheme.surface.copy(alpha = if (blur) 0.42f else 0.92f)
+    val solid = MaterialTheme.colorScheme.surface
+    val fill = solid.copy(alpha = if (blur) 0.42f else 0.92f)
     val ink = MaterialTheme.colorScheme.onSurface
     // Jarak kapsul mini diam ke tepi kapsul besar
     val gap = 4.dp
@@ -176,16 +176,20 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                 if (blur) {
                     blurred.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
                     blurred.record { translate(-origin.x, -origin.y) { drawLayer(backdrop) } }
-                    drawLayer(blurred)
                 }
-                drawRect(fill)
-                // Glow saat ditahan: terang merata plus pendar di bawah kapsul mini
-                if (glow > 0.01f) {
-                    val inset = gap.toPx()
-                    val center = Offset(inset + (position.value + 0.5f) * (size.width - inset * 2) / 4f, size.height / 2)
-                    drawRect(Color.White.copy(alpha = 0.06f * glow))
-                    drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * glow), Color.Transparent), center, size.height * 1.8f))
+                // Direkam agar kapsul mini bisa menampilkan kapsul besar, bukan beranda
+                bar.record {
+                    if (blur) drawLayer(blurred)
+                    drawRect(fill)
+                    // Glow saat ditahan: terang merata plus pendar di bawah kapsul mini
+                    if (glow > 0.01f) {
+                        val inset = gap.toPx()
+                        val center = Offset(inset + (position.value + 0.5f) * (size.width - inset * 2) / 4f, size.height / 2)
+                        drawRect(Color.White.copy(alpha = 0.06f * glow))
+                        drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.18f * glow), Color.Transparent), center, size.height * 1.8f))
+                    }
                 }
+                drawLayer(bar)
             }
             .glassSheen(100.dp, 0.04f)
         )
@@ -201,23 +205,25 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                     }
                     .clip(CircleShape)
                     .drawBehind {
-                        // Diam: isian datar saja. Diangkat: pembiasan tepi (Android 13+), tanpa zoom
+                        // Diam: isian datar saja. Diangkat: lensa berisi kapsul besar + ikon, tepinya membias (Android 13+)
                         if (lifted) {
                             val inset = gap.toPx()
                             val w = size.width
                             val k = capsuleScale()
                             val pivot = Offset((0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w, size.height / 2)
                             lens.record {
-                                // Skala kapsul dinetralkan: latar dan ikon tetap seukuran aslinya
+                                // Dasar padat: bagian yang menonjol keluar kapsul besar tidak tembus ke beranda
+                                drawRect(solid)
+                                // Skala kapsul dinetralkan: isi dan ikon tetap seukuran aslinya
                                 scale(1f / k.x, 1f / k.y, pivot) {
-                                    translate(-(origin.x + inset + position.value * w), -(origin.y + inset)) { drawLayer(backdrop) }
+                                    translate(-(inset + position.value * w), -inset) { drawLayer(bar) }
                                     translate(-(position.value * w), 0f) { drawLayer(icons) }
                                 }
                             }
                             lens.renderEffect = if (Build.VERSION.SDK_INT >= 33) Droplet.effect(size, 14.dp.toPx(), 1f) else null
                             drawLayer(lens)
                         }
-                        drawRect(ink.copy(alpha = if (lifted) 0.04f else 0.10f))
+                        drawRect(ink.copy(alpha = 0.10f))
                     },
             )
             Row(Modifier.fillMaxSize().drawWithContent {
@@ -235,18 +241,20 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                 }
             }) {
                 tabs.forEachIndexed { index, (icon, label) ->
-                    val color = if (index == current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    Column(
+                    // Ditahan/digeser: ikon yang tersentuh kapsul mini langsung biru (satuan: lebar satu tab)
+                    val touched by remember(index) { derivedStateOf { abs(position.value - index) < bulge.value / 2 + 0.15f } }
+                    val blue = if (held) touched else index == current
+                    val color = if (blue) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                    Box(
                         Modifier.weight(1f).fillMaxHeight().semantics(mergeDescendants = true) {
                             role = Role.Tab
                             this.selected = index == current
                             onClick { pick(index); true }
                         },
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        Alignment.Center,
                     ) {
-                        Icon(icon, null, tint = color)
-                        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        // Tanpa teks; nama tab tetap dibaca pembaca layar
+                        Icon(icon, label, tint = color)
                     }
                 }
             }
