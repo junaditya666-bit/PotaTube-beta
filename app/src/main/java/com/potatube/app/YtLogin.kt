@@ -85,6 +85,8 @@ fun YtLogin(onClose: () -> Unit) {
                         WebView(ctx).apply {
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            // Halaman login Google menolak WebView bawaan (ciri "; wv)" di User-Agent); disamarkan jadi Chrome biasa agar lolos & autofill email/password Android bisa jalan
+                            settings.userAgentString = settings.userAgentString.replace("; wv)", ")")
                             var done = false
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView, url: String) {
