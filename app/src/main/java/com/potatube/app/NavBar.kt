@@ -2,6 +2,7 @@ package com.potatube.app
 
 import kotlinx.coroutines.flow.collectLatest
 
+import android.content.Context
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
@@ -14,6 +15,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Animatable
@@ -92,14 +95,19 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     val radius by animateFloatAsState(if (held) 20f else 10f, label = "radius")
     val blurred = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
+    var barSize by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
+    val density = LocalDensity.current
     val pick by rememberUpdatedState(onSelect)
     val blur = Build.VERSION.SDK_INT >= 31
     val fill = MaterialTheme.colorScheme.surface.copy(alpha = if (blur) 0.42f else 0.92f)
     val ink = MaterialTheme.colorScheme.onSurface
     // Jarak kapsul mini diam ke tepi kapsul besar
     val gap = 4.dp
+    // Lensa shader (Android 13+). Tanda "trial" tertinggal berarti app pernah mati saat shader aktif
+    val prefs = remember { view.context.getSharedPreferences("lens", Context.MODE_PRIVATE) }
+    val useShader = remember { Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("trial", false) && Droplet.ready }
 
     // Warna kaca dan glow kapsul besar; digambar juga di kapsul mini agar keduanya sama
     fun DrawScope.barTint(area: Size) {
@@ -113,11 +121,9 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
         }
     }
 
-    // Lensa tanpa shader: isi digambar berlapis dari bibir ke tengah, skalanya beda tiap lapis.
-    // Jangan diganti RenderEffect: layer ber-efek shader yang berisi beranda membuat app force close (3.5.0 dan 3.6.0)
-    // shortcut: 14 undakan, bukan pembiasan per piksel; tambah bila undakannya terlihat
+    // Cadangan tanpa shader (Android 12 ke bawah, atau shader pernah gagal): isi digambar berlapis dari bibir ke tengah
     fun DrawScope.refract(content: DrawScope.() -> Unit) {
-        val band = size.height * 0.3f
+        val band = size.height * 0.22f
         val hw = size.width / 2
         val hh = size.height / 2
         for (i in 0..14) {
@@ -126,7 +132,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
             // Tengah diperbesar sedikit; makin ke bibir makin banyak isi luar yang tertarik masuk
             val d = band * 0.9f * e * e
             val ring = Path().apply { addRoundRect(RoundRect(t, t, size.width - t, size.height - t, CornerRadius(hh - t))) }
-            clipPath(ring) { scale(1.12f * hw / (hw + d), 1.12f * hh / (hh + d)) { content() } }
+            clipPath(ring) { scale(1.06f * hw / (hw + d), 1.06f * hh / (hh + d)) { content() } }
         }
     }
 
@@ -134,6 +140,43 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     fun capsuleScale(): Offset {
         val s = ((abs(stretch) + abs(position.velocity) * 0.012f) * 0.4f).coerceAtMost(0.1f)
         return Offset(bulge.value * jellyX * (1f + s), bulge.value * jellyY * (1f - s * 0.38f))
+    }
+
+    // Daerah kapsul mini di layar, sesudah skala kapsul, skala bar, dan tarikan bar
+    fun lensArea(): Rect = with(density) {
+        val inset = gap.toPx()
+        val w = (barSize.width - inset * 2) / 4f
+        val h = barSize.height - inset * 2
+        val k = capsuleScale()
+        val px = (0.5f + stretch.coerceIn(-0.35f, 0.35f)) * w
+        val cx = inset + position.value * w + px + (w / 2 - px) * k.x
+        val x = barSize.width / 2f + (cx - barSize.width / 2f) * big + tugged * 3.dp.toPx()
+        val mid = origin + Offset(x, barSize.height / 2f)
+        val half = Offset(w * k.x, h * k.y) * (big / 2f)
+        Rect(mid - half, mid + half)
+    }
+
+    // Shader dipasang di seluruh layar, jadi semua yang di bawah kapsul ikut membias tanpa digambar ulang
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT < 33) return@LaunchedEffect
+        if (!useShader) {
+            toast(view.context, "Lensa memakai mode sederhana")
+            return@LaunchedEffect
+        }
+        snapshotFlow { lifted }.collectLatest { up ->
+            if (!up) {
+                // Tunggu render thread selesai sebelum dianggap aman
+                delay(600)
+                prefs.edit().putBoolean("trial", false).apply()
+                return@collectLatest
+            }
+            prefs.edit().putBoolean("trial", true).commit()
+            try {
+                snapshotFlow { lensArea() }.collect { view.setRenderEffect(Droplet.lens(it)) }
+            } finally {
+                view.setRenderEffect(null)
+            }
+        }
     }
 
     // Membesar dulu, baru berpindah
@@ -145,7 +188,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
 
     Box(
         Modifier.padding(horizontal = 22.dp).fillMaxWidth().height(62.dp)
-            .onGloballyPositioned { origin = it.positionInRoot() }
+            .onGloballyPositioned { origin = it.positionInRoot(); barSize = it.size }
             .graphicsLayer {
                 scaleX = big
                 scaleY = big
@@ -221,10 +264,11 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
                         scaleY = k.y
                     }
                     .clip(CircleShape)
-                    // Semburat pelangi di bibir lensa, hanya saat diangkat
-                    .then(if (lifted) Modifier.dropletRim() else Modifier)
+                    // Pelangi di bibir untuk mode cadangan; shader sudah punya sendiri
+                    .then(if (lifted && !useShader) Modifier.dropletRim() else Modifier)
                     .drawBehind {
-                        // Diam: isian datar saja. Diangkat: semua di bawah kapsul (beranda, kapsul besar, ikon) terdistorsi
+                        // Diangkat dengan shader: jangan gambar apa pun, supaya isian tidak ikut terbiaskan
+                        if (lifted && useShader) return@drawBehind
                         if (lifted) {
                             val inset = gap.toPx()
                             val w = size.width
@@ -250,7 +294,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
             )
             Row(Modifier.fillMaxSize().drawWithContent {
                 icons.record { this@drawWithContent.drawContent() }
-                if (!lifted) drawLayer(icons) else {
+                if (!lifted || useShader) drawLayer(icons) else {
                     // Di area kapsul mini, ikon hanya tampil lewat lensa
                     val w = size.width / tabs.size
                     val k = capsuleScale()

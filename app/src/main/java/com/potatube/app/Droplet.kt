@@ -6,6 +6,7 @@ import androidx.annotation.RequiresApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,45 @@ object Droplet {
         it.setFloatUniform("band", band)
         it.setFloatUniform("core", core)
         RenderEffect.createRuntimeShaderEffect(it, "content").asComposeRenderEffect()
+    }
+
+    // Lensa kapsul mini: dipasang di seluruh layar. Tengah datar, hanya bibirnya yang membias dan terurai warna
+    private val lensShader = runCatching {
+        RuntimeShader(
+            """
+            uniform shader content;
+            uniform float2 center;
+            uniform float2 halfSize;
+            float4 main(float2 xy) {
+                float2 p = xy - center;
+                float r = halfSize.y;
+                float span = max(halfSize.x - r, 0.0);
+                float2 v = p - float2(clamp(p.x, -span, span), 0.0);
+                float len = length(v);
+                if (len >= r) { return float4(content.eval(xy)); }
+                float2 n = v / max(len, 0.001);
+                float band = r * 0.55;
+                float e = clamp(1.0 - (r - len) / band, 0.0, 1.0);
+                float bend = e * e * e * band;
+                float2 at = center + p / 1.08 + n * (bend * 1.2);
+                float2 spread = n * (bend * 0.22);
+                float4 c = float4(content.eval(at));
+                c.r = float4(content.eval(at + spread)).r;
+                c.b = float4(content.eval(at - spread)).b;
+                float rim = smoothstep(r - band * 0.12, r, len);
+                c.rgb = min(c.rgb + 0.04 + rim * (0.22 + 0.25 * abs(n.y)), float3(1.0));
+                return c;
+            }
+            """
+        )
+    }.getOrNull()
+
+    val ready get() = lensShader != null
+
+    fun lens(area: Rect) = lensShader?.let {
+        it.setFloatUniform("center", area.center.x, area.center.y)
+        it.setFloatUniform("halfSize", area.width / 2, area.height / 2)
+        RenderEffect.createRuntimeShaderEffect(it, "content")
     }
 }
 
