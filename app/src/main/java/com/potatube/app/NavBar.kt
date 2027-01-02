@@ -106,9 +106,10 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     // Jarak kapsul mini diam ke tepi kapsul besar
     val gap = 4.dp
-    // Lensa shader (Android 13+). Tanda "trial" tertinggal berarti app pernah mati saat shader aktif
+    // Lensa shader (Android 13+). Tanda "trial" tertinggal berarti app pernah mati saat shader aktif.
+    // Nama kunci diganti tiap shader diubah, supaya HP yang tersangkut di mode sederhana mencoba lagi
     val prefs = remember { view.context.getSharedPreferences("lens", Context.MODE_PRIVATE) }
-    val useShader = remember { Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("trial", false) && Droplet.ready }
+    val useShader = remember { Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("trial381", false) && Droplet.ready }
 
     // Warna kaca dan glow kapsul besar; digambar juga di kapsul mini agar keduanya sama
     fun DrawScope.barTint(area: Size) {
@@ -130,10 +131,10 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
         for (i in 0..14) {
             val t = band * i / 14
             val e = 1f - i / 14f
-            // Tengah diperbesar sedikit; makin ke bibir makin banyak isi luar yang tertarik masuk
+            // Tengah diperbesar sedikit; makin ke bibir isi makin melar (ditarik dari dalam), tidak menciut
             val d = band * 0.9f * e * e
             val ring = Path().apply { addRoundRect(RoundRect(t, t, size.width - t, size.height - t, CornerRadius(hh - t))) }
-            clipPath(ring) { scale(1.06f * hw / (hw + d), 1.06f * hh / (hh + d)) { content() } }
+            clipPath(ring) { scale(1.06f * (hw + d) / hw, 1.06f * (hh + d) / hh) { content() } }
         }
     }
 
@@ -168,10 +169,10 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
             if (!up) {
                 // Tunggu render thread selesai sebelum dianggap aman
                 delay(600)
-                prefs.edit().putBoolean("trial", false).apply()
+                prefs.edit().putBoolean("trial381", false).apply()
                 return@collectLatest
             }
-            prefs.edit().putBoolean("trial", true).commit()
+            prefs.edit().putBoolean("trial381", true).commit()
             try {
                 snapshotFlow { lensArea() }.collect { view.setRenderEffect(Droplet.lens(it)) }
             } finally {

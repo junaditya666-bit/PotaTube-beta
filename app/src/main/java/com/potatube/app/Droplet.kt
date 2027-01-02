@@ -49,7 +49,8 @@ object Droplet {
         RenderEffect.createRuntimeShaderEffect(it, "content").asComposeRenderEffect()
     }
 
-    // Lensa kapsul mini: dipasang di seluruh layar. Tengah datar, hanya bibirnya yang membias dan terurai warna
+    // Lensa kapsul mini: dipasang di seluruh layar. Tengah datar. Di bibir samping isi ditarik dari dalam (melar dan
+    // melengkung, tidak menciut); di bibir atas-bawah bagian luar terpantul masuk. Warna terurai di sudut
     private val lensShader = runCatching {
         RuntimeShader(
             """
@@ -64,11 +65,12 @@ object Droplet {
                 float len = length(v);
                 if (len >= r) { return float4(content.eval(xy)); }
                 float2 n = v / max(len, 0.001);
-                float band = r * 0.55;
+                float band = r * 0.45;
                 float e = clamp(1.0 - (r - len) / band, 0.0, 1.0);
-                float bend = e * e * e * band;
-                float2 at = center + p / 1.08 + n * (bend * 1.2);
-                float2 spread = n * (bend * 0.22);
+                float bend = (1.0 - sqrt(1.0 - e * e)) * band * 0.9;
+                float2 off = float2(-n.x, n.y * 2.0) * bend;
+                float2 at = center + p / 1.08 + off;
+                float2 spread = off * (0.7 * p.x * p.y / (halfSize.x * r));
                 float4 c = float4(content.eval(at));
                 c.r = float4(content.eval(at + spread)).r;
                 c.b = float4(content.eval(at - spread)).b;
