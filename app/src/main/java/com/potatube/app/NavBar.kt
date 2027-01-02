@@ -98,7 +98,8 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     var barSize by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    val density = LocalDensity.current
+    // Jangan dinamai `density`: menutupi `density` milik pointerInput di bawah
+    val screen = LocalDensity.current
     val pick by rememberUpdatedState(onSelect)
     val blur = Build.VERSION.SDK_INT >= 31
     val fill = MaterialTheme.colorScheme.surface.copy(alpha = if (blur) 0.42f else 0.92f)
@@ -143,7 +144,7 @@ fun LiquidNav(selected: Int, backdrop: GraphicsLayer, onSelect: (Int) -> Unit) {
     }
 
     // Daerah kapsul mini di layar, sesudah skala kapsul, skala bar, dan tarikan bar
-    fun lensArea(): Rect = with(density) {
+    fun lensArea(): Rect = with(screen) {
         val inset = gap.toPx()
         val w = (barSize.width - inset * 2) / 4f
         val h = barSize.height - inset * 2
