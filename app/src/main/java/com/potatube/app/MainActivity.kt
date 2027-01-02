@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) route(intent)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Latar gelap di tema hanya untuk layar awal; sesudahnya kembali ke warna app
+        window.setBackgroundDrawableResource(R.color.bg)
         // Beranda hanya di-refresh bila app benar-benar dihapus dari recents
         restoreFeed(applicationContext, savedInstanceState != null)
         // Menyambungkan controller membuat PlaybackService aktif (notifikasi + background play)
@@ -87,9 +89,7 @@ class MainActivity : ComponentActivity() {
             PotaTheme {
                 CleanTheme {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        var splash by rememberSaveable { mutableStateOf(true) }
-                        Root(this@MainActivity)
-                        if (splash) Splash { splash = false }
+                        Splash { Root(this@MainActivity) }
                     }
                 }
             }
