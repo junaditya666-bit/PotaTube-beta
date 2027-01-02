@@ -49,9 +49,9 @@ object Droplet {
         RenderEffect.createRuntimeShaderEffect(it, "content").asComposeRenderEffect()
     }
 
-    // Lensa kapsul mini: dipasang di seluruh layar. Tengah datar. Di semua bibir isi ditarik dari DALAM, jadi garis
-    // kapsul besar menggembung keluar mengikuti bibir (melebar, tidak menciut). Warna terurai di sudut.
-    // Tarikan atas-bawah (0.055) sengaja kecil: lebih besar, garisnya terdorong lewat bibir dan hilang
+    // Lensa kapsul mini ala Liquid Glass: dipasang di seluruh layar. Isi diambil dari LEBIH LUAR (lensa cekung),
+    // jadi semua di bawah kapsul mengecil dan garis kapsul besar menyempit ke dalam.
+    // Bezel bias lebar (0.65 radius) dengan warna terurai mengikuti bibir
     private val lensShader = runCatching {
         RuntimeShader(
             """
@@ -66,16 +66,21 @@ object Droplet {
                 float len = length(v);
                 if (len >= r) { return float4(content.eval(xy)); }
                 float2 n = v / max(len, 0.001);
-                float band = r * 0.45;
-                float e = clamp(1.0 - (r - len) / band, 0.0, 1.0);
-                float2 off = -n * float2(0.2, 0.055) * (r * e * e);
-                float2 at = center + p / 1.08 + off;
-                float2 spread = n * (0.09 * e * e * p.x * p.y / halfSize.x);
+                float e = clamp(1.0 - (r - len) / (r * 0.65), 0.0, 1.0);
+                float2 at = center + p * 1.1 + n * (0.2 * r * e * e);
+                float2 spread = n * (0.07 * r * e * e);
                 float4 c = float4(content.eval(at));
-                c.r = float4(content.eval(at + spread)).r;
-                c.b = float4(content.eval(at - spread)).b;
-                float rim = smoothstep(r - band * 0.12, r, len);
-                c.rgb = min(c.rgb + 0.04 + rim * (0.22 + 0.25 * abs(n.y)), float3(1.0));
+                c.r = float4(content.eval(at - spread)).r;
+                c.b = float4(content.eval(at + spread)).b;
+                // Pelangi di bezel: merah dan biru bertukar sisi tiap kuadran, tepi luar kehijauan
+                float q = p.x * p.y / (halfSize.x * r);
+                float arc = smoothstep(0.3, 0.7, e) * (1.0 - smoothstep(0.75, 0.98, e));
+                float3 hue = mix(float3(0.1, 0.25, 1.0), float3(1.0, 0.15, 0.1), smoothstep(-0.08, 0.08, q));
+                c.rgb += hue * (0.4 * arc * clamp(abs(q) * 3.0, 0.0, 1.0));
+                float lip = smoothstep(0.82, 0.92, e) * (1.0 - smoothstep(0.92, 1.0, e));
+                c.rgb += float3(0.15, 0.5, 0.35) * (0.45 * lip);
+                float rim = smoothstep(r * 0.94, r, len);
+                c.rgb = min(c.rgb + 0.04 + 0.08 * e * e * e + rim * (0.22 + 0.25 * abs(n.y)), float3(1.0));
                 return c;
             }
             """
